@@ -18,7 +18,7 @@ async function initDb() {
         database: config.TIDB.database,
         ssl: config.TIDB.ssl,
         waitForConnections: true,
-        connectionLimit: 10,
+        connectionLimit: 25,
         queueLimit: 0
       });
       // Test connection

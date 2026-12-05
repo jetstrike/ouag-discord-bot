@@ -31,25 +31,24 @@ async function refreshPodEmbed(channel, pod, players, round, tournament) {
  * Lobby Leader or Coordinator submits the 4-char lobby code.
  */
 async function handlePodSubmitCode(interaction, podId, code) {
+  await interaction.deferReply();
   const cleanCode = code.trim().toUpperCase();
   if (!config.LOBBY_CODE_REGEX.test(cleanCode)) {
-    return interaction.reply({
-      content: '❌ Invalid lobby code! Must be exactly 4 alphanumeric characters (e.g. `X8Y1`).',
-      flags: MessageFlags.Ephemeral
+    return interaction.editReply({
+      content: '❌ Invalid lobby code! Must be exactly 4 alphanumeric characters (e.g. `X8Y1`).'
     });
   }
 
   const pod = await queries.getPodById(podId);
   if (!pod || pod.status === 'completed') {
-    return interaction.reply({ content: '⚠️ This pod is no longer active.', flags: MessageFlags.Ephemeral });
+    return interaction.editReply({ content: '⚠️ This pod is no longer active.' });
   }
 
   const tournament = await queries.getTournamentById(pod.tournament_id);
   const isLeader = pod.leader_user_id === interaction.user.id;
   if (!isLeader && !isCoordinator(interaction.member, tournament, interaction)) {
-    return interaction.reply({
-      content: `⚠️ Only the Lobby Leader (<@${pod.leader_user_id}>) or a Tournament Coordinator can submit the lobby code.`,
-      flags: MessageFlags.Ephemeral
+    return interaction.editReply({
+      content: `⚠️ Only the Lobby Leader (<@${pod.leader_user_id}>) or a Tournament Coordinator can submit the lobby code.`
     });
   }
 
@@ -58,33 +57,32 @@ async function handlePodSubmitCode(interaction, podId, code) {
   const players = await queries.getPodPlayers(podId);
   const round = await queries.getRoundById(pod.round_id);
 
-  await interaction.reply({
+  await interaction.editReply({
     content: `✅ Lobby code set to **\`${cleanCode}\`**! All players can now join the in-game lobby. When ready, the Leader or Coordinator can click **Start Match**.`
   });
 
   await refreshPodEmbed(interaction.channel, updatedPod, players, round, tournament);
-  webhookService.notifyWebhooks('pod_started').catch(() => null);
 }
 
 /**
  * Lobby Leader or Coordinator marks pod match as started.
  */
 async function handlePodStartMatch(interaction, podId) {
+  await interaction.deferReply();
   const pod = await queries.getPodById(podId);
   if (!pod || pod.status === 'started' || pod.status === 'completed') {
-    return interaction.reply({ content: '⚠️ This match is already in progress or completed.', flags: MessageFlags.Ephemeral });
+    return interaction.editReply({ content: '⚠️ This match is already in progress or completed.' });
   }
 
   if (!pod.lobby_code) {
-    return interaction.reply({ content: '⚠️ Please submit the lobby code first.', flags: MessageFlags.Ephemeral });
+    return interaction.editReply({ content: '⚠️ Please submit the lobby code first.' });
   }
 
   const tournament = await queries.getTournamentById(pod.tournament_id);
   const isLeader = pod.leader_user_id === interaction.user.id;
   if (!isLeader && !isCoordinator(interaction.member, tournament, interaction)) {
-    return interaction.reply({
-      content: `⚠️ Only the Lobby Leader (<@${pod.leader_user_id}>) or a Coordinator can start the match.`,
-      flags: MessageFlags.Ephemeral
+    return interaction.editReply({
+      content: `⚠️ Only the Lobby Leader (<@${pod.leader_user_id}>) or a Coordinator can start the match.`
     });
   }
 
@@ -93,7 +91,7 @@ async function handlePodStartMatch(interaction, podId) {
   const players = await queries.getPodPlayers(podId);
   const round = await queries.getRoundById(pod.round_id);
 
-  await interaction.reply({
+  await interaction.editReply({
     content: `🚀 **Match Started!** Placements can now be reported using the **Report Placement** button below when the game concludes. Good luck!`
   });
 
@@ -105,14 +103,15 @@ async function handlePodStartMatch(interaction, podId) {
  * Player reports their match placement.
  */
 async function handlePlayerReportPlacement(interaction, podId, placement) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const pod = await queries.getPodById(podId);
   if (!pod || pod.status !== 'started') {
-    return interaction.reply({ content: '⚠️ Placements can only be reported while the match is started.', flags: MessageFlags.Ephemeral });
+    return interaction.editReply({ content: '⚠️ Placements can only be reported while the match is started.' });
   }
 
   const players = await queries.getPodPlayers(podId);
   if (!players.some(p => p.user_id === interaction.user.id)) {
-    return interaction.reply({ content: '⚠️ You are not a player in this pod.', flags: MessageFlags.Ephemeral });
+    return interaction.editReply({ content: '⚠️ You are not a player in this pod.' });
   }
 
   await queries.setPodPlayerPlacement(podId, interaction.user.id, placement, 0, 0, 0);
@@ -121,9 +120,8 @@ async function handlePlayerReportPlacement(interaction, podId, placement) {
   const round = await queries.getRoundById(pod.round_id);
   const tournament = await queries.getTournamentById(pod.tournament_id);
 
-  await interaction.reply({
-    content: `✅ Recorded your placement as **Rank ${placement}**. (${updatedPlayers.filter(p => p.placement).length}/${players.length} players reported)`,
-    flags: MessageFlags.Ephemeral
+  await interaction.editReply({
+    content: `✅ Recorded your placement as **Rank ${placement}**. (${updatedPlayers.filter(p => p.placement).length}/${players.length} players reported)`
   });
 
   await refreshPodEmbed(interaction.channel, pod, updatedPlayers, round, tournament);

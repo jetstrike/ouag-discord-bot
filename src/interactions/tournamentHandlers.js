@@ -134,17 +134,18 @@ async function handleTournamentButton(interaction) {
 
   // 5. Player Report Placement Menu
   if (customId.startsWith('pod_report_')) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const podId = customId.replace('pod_report_', '');
     const pod = await queries.getPodById(podId);
 
     if (!pod || pod.status !== 'started') {
-      return interaction.reply({ content: '⚠️ Match is not currently in progress.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '⚠️ Match is not currently in progress.' });
     }
 
     const players = await queries.getPodPlayers(podId);
     const inPod = players.some(p => p.user_id === interaction.user.id);
     if (!inPod) {
-      return interaction.reply({ content: '⚠️ You are not assigned to this pod.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '⚠️ You are not assigned to this pod.' });
     }
 
     // Ephemeral selector adapting to pod size (4, 5, or 6 players)
@@ -161,10 +162,9 @@ async function handleTournamentButton(interaction) {
       rows.push(new ActionRowBuilder().addComponents(buttons.slice(i, i + 3)));
     }
 
-    return interaction.reply({
+    return interaction.editReply({
       content: `Select your finishing placement in this match below (1-${players.length}).\n*(If you tied with another player, select the tied rank!)*`,
-      components: rows,
-      flags: MessageFlags.Ephemeral
+      components: rows
     });
   }
 
