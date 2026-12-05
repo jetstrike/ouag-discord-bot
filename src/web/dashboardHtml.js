@@ -126,7 +126,7 @@ function renderDashboardHtml({ oauthConfigured }) {
       const count = players.length;
       const rows = players.map((pl, idx) => {
         const current = pl.placement || (idx + 1);
-        const options = Array.from({ length: count }, (_, i) => {
+        const options = Array.from({ length: 6 }, (_, i) => {
           const r = i + 1;
           return '<option value="' + r + '"' + (r === current ? ' selected' : '') + '>Rank #' + r + '</option>';
         }).join('');

@@ -184,7 +184,7 @@ function createTournamentPodMessage(pod, players, roundNumber, isFinals = false,
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`pod_report_${pod.id}`)
-        .setLabel(`Report Rank (1-${players.length})`)
+        .setLabel(`Report Rank (1-${config.LOBBY_SIZE || 6})`)
         .setStyle(ButtonStyle.Success)
         .setEmoji('🏆'),
       new ButtonBuilder()

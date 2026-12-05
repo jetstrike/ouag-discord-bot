@@ -159,6 +159,23 @@ async function runTests() {
   ];
   const tie4th = scoring.calculateSwissPodScores(tie4thReports);
   assert.strictEqual(tie4th.find(s => s.userId === 'u4').swissPoints, 1.5);
+
+  // 4-player pod with AI bots filling remaining 2 seats (humans can finish 5th/6th)
+  assert.strictEqual(scoring.validatePlacements([2, 3, 5, 6], 4).valid, true, '4-player pod must allow ranks 1-6 with bot gaps');
+  assert.strictEqual(scoring.validatePlacements([1, 1, 5, 6], 4).valid, true, '4-player pod must allow ties + 5th/6th');
+  assert.strictEqual(scoring.validatePlacements([1, 1, 2, 6], 4).valid, false, '4-player pod must still reject impossible rank collisions');
+  assert.strictEqual(scoring.validatePlacements([1, 2, 3, 6, 6], 5).valid, false, '5-player pod must reject 2 players claiming 6th');
+
+  const botGapScores = scoring.calculateSwissPodScores([
+    { userId: 'h1', placement: 2 },
+    { userId: 'h2', placement: 3 },
+    { userId: 'h3', placement: 5 },
+    { userId: 'h4', placement: 6 }
+  ]);
+  assert.strictEqual(botGapScores.find(s => s.userId === 'h1').swissPoints, 4, '2nd place when AI bot took 1st must still award 4 Swiss pts');
+  assert.strictEqual(botGapScores.find(s => s.userId === 'h1').carryOverPoints, 2, '2nd place must award 2 Carry-Over pts');
+  assert.strictEqual(botGapScores.find(s => s.userId === 'h3').swissPoints, 1, '5th place in 4-player pod must award 1 Swiss pt');
+  assert.strictEqual(botGapScores.find(s => s.userId === 'h4').swissPoints, 0, '6th place in 4-player pod must award 0 Swiss pts');
   assert.strictEqual(tie4th.find(s => s.userId === 'u5').swissPoints, 1.5);
 
   // 5-player pod tie validation

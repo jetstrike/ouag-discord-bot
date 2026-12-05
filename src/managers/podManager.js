@@ -487,7 +487,7 @@ async function handlePlayerDrop(guild, tournament, userId, podId = 0) {
     }
 
     if (inPod && inPod.placement === null) {
-      const lastPlace = podPlayers.length;
+      const lastPlace = config.LOBBY_SIZE || 6;
       await queries.setPodPlayerPlacement(pod.id, userId, lastPlace, 0, 0, 0);
       const updatedPlayers = await queries.getPodPlayers(pod.id);
       const refreshedPod = await queries.getPodById(pod.id);

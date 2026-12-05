@@ -14,6 +14,7 @@ const embeds = require('../utils/embeds');
 const tournamentManager = require('../managers/tournamentManager');
 const channelManager = require('../managers/channelManager');
 const webhookService = require('../services/webhookService');
+const config = require('../config');
 
 async function handleTournamentButton(interaction) {
   const customId = interaction.customId;
@@ -148,10 +149,11 @@ async function handleTournamentButton(interaction) {
       return interaction.editReply({ content: '⚠️ You are not assigned to this pod.' });
     }
 
-    // Ephemeral selector adapting to pod size (4, 5, or 6 players)
+    // Always show 1-6 since incomplete pods are filled with in-game AI bots
+    const maxSeats = config.LOBBY_SIZE || 6;
     const buttons = [];
     const medals = { 1: '🥇 1st Place', 2: '🥈 2nd Place', 3: '🥉 3rd Place' };
-    for (let r = 1; r <= players.length; r++) {
+    for (let r = 1; r <= maxSeats; r++) {
       const label = medals[r] || `${r}th Place`;
       const style = r <= 3 ? ButtonStyle.Primary : ButtonStyle.Secondary;
       buttons.push(new ButtonBuilder().setCustomId(`pod_place_${podId}_${r}`).setLabel(label).setStyle(style));
@@ -163,7 +165,7 @@ async function handleTournamentButton(interaction) {
     }
 
     return interaction.editReply({
-      content: `Select your finishing placement in this match below (1-${players.length}).\n*(If you tied with another player, select the tied rank!)*`,
+      content: `Select your finishing placement in this match below (1-${maxSeats}).\n*(If you tied with another player, select the tied rank!)*`,
       components: rows
     });
   }

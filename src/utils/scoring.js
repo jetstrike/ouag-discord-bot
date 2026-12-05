@@ -32,18 +32,17 @@ function calculateSplitPoints(playerReports, pointsTable) {
   }
 
   const results = [];
-  let currentRankIndex = 0; // 0-indexed position in pointsTable
-
   const distinctPlacements = Array.from(groups.keys()).sort((a, b) => a - b);
 
   for (const placement of distinctPlacements) {
     const tiedPlayers = groups.get(placement);
     const count = tiedPlayers.length;
 
-    // Sum points for the positions these tied players occupy
+    // Sum points for the actual rank slots (placement .. placement + count - 1)
+    const startIndex = Math.max(0, placement - 1);
     let totalPoints = 0;
     for (let i = 0; i < count; i++) {
-      const idx = currentRankIndex + i;
+      const idx = startIndex + i;
       totalPoints += (idx < table.length ? Number(table[idx]) : 0);
     }
 
@@ -58,8 +57,6 @@ function calculateSplitPoints(playerReports, pointsTable) {
         points: splitPoints
       });
     }
-
-    currentRankIndex += count;
   }
 
   return results;
@@ -136,25 +133,27 @@ function calculateFinalsPodScores(playerReports) {
  * [1, 2, 2, 2, 5] -> valid for 5 players (3 players tied for 2nd, next is 5th)
  */
 function validatePlacements(placements, expectedCount = 6, { allowTies = true } = {}) {
+  const maxRank = Math.max(config.LOBBY_SIZE || 6, expectedCount);
   if (!Array.isArray(placements) || placements.length !== expectedCount) {
     return { valid: false, error: `Expected exactly ${expectedCount} player placements, but received ${placements?.length || 0}.` };
   }
 
   const sorted = [...placements].sort((a, b) => a - b);
 
-  if (sorted[0] < 1 || sorted[sorted.length - 1] > expectedCount) {
-    return { valid: false, error: `Placements must be between 1 and ${expectedCount}.` };
+  if (sorted[0] < 1 || sorted[sorted.length - 1] > maxRank) {
+    return { valid: false, error: `Placements must be between 1 and ${maxRank}.` };
   }
 
-  // Verify rank progression with ties
+  // Verify rank progression; pods with fewer than 6 humans have AI bots filling remaining seats (allowing rank gaps)
+  const allowBotGaps = expectedCount < maxRank;
   let expectedNextRank = 1;
   let i = 0;
   while (i < sorted.length) {
     const currentRank = sorted[i];
-    if (currentRank !== expectedNextRank) {
+    if (allowBotGaps ? currentRank < expectedNextRank : currentRank !== expectedNextRank) {
       return { 
         valid: false, 
-        error: `Invalid placement progression. Rank ${expectedNextRank} was expected, but found ${currentRank}. Check for tie gaps.` 
+        error: `Invalid placement progression. Rank ${expectedNextRank}${allowBotGaps ? ' or higher' : ''} was expected, but found ${currentRank}.` 
       };
     }
     let tieCount = 0;
@@ -162,13 +161,19 @@ function validatePlacements(placements, expectedCount = 6, { allowTies = true } 
       tieCount++;
       i++;
     }
+    if (currentRank + tieCount - 1 > maxRank) {
+      return {
+        valid: false,
+        error: `Too many players claimed Rank ${currentRank} for a ${maxRank}-seat lobby.`
+      };
+    }
     if (!allowTies && tieCount > 1) {
       return {
         valid: false,
         error: `Multiple players claimed Rank ${currentRank}. Ties must be verified by a Coordinator using **Override**.`
       };
     }
-    expectedNextRank += tieCount;
+    expectedNextRank = currentRank + tieCount;
   }
 
   return { valid: true };
