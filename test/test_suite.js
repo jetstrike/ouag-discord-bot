@@ -1013,8 +1013,33 @@ async function runTests() {
   });
   assert.strictEqual(crossOriginRes.status, 403, 'Cross-origin POST must be rejected with 403');
 
-  // Test override_pod with placementsByUserId
+  // Test set_pod_code, add_player, and add_to_pod via Web API
   const webPodId = webRound.pods[0].podId;
+  const setCodeRes = await fetch(`http://127.0.0.1:${webPort}/api/admin/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+    body: JSON.stringify({ guildId: e2eGuild.id, action: 'set_pod_code', podId: webPodId, code: 'k9m2' })
+  });
+  assert.strictEqual(setCodeRes.status, 200);
+  assert.strictEqual((await queries.getPodById(webPodId)).lobby_code, 'K9M2', 'Web set_pod_code must update lobby_code');
+
+  const addStandingsRes = await fetch(`http://127.0.0.1:${webPort}/api/admin/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+    body: JSON.stringify({ guildId: e2eGuild.id, action: 'add_player', userId: '500000000000000098', username: 'LateStandings' })
+  });
+  assert.strictEqual(addStandingsRes.status, 200);
+  assert.strictEqual((await queries.getParticipant(webTourneyId, '500000000000000098')).status, 'registered');
+
+  const addPodRes = await fetch(`http://127.0.0.1:${webPort}/api/admin/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+    body: JSON.stringify({ guildId: e2eGuild.id, action: 'add_to_pod', podId: webPodId, userId: '500000000000000099', username: 'LatePodJoiner' })
+  });
+  assert.strictEqual(addPodRes.status, 200);
+  assert((await queries.getPodPlayers(webPodId)).some(p => p.user_id === '500000000000000099'), 'Web add_to_pod must add player to pod');
+
+  // Test override_pod with placementsByUserId
   const webPodPlayers = await queries.getPodPlayers(webPodId);
   const placementsByUserId = {};
   webPodPlayers.forEach((p, idx) => { placementsByUserId[p.user_id] = idx + 1; });
@@ -1166,6 +1191,31 @@ async function runTests() {
   assert.strictEqual(schedR1.pods[0].size, 5, 'Only the 5 confirmed players must be paired into Round 1');
   const unconfirmedDrop = await queries.getParticipant(schedTourney.id, schedUsers[5].id);
   assert.strictEqual(unconfirmedDrop.status, 'auto_dropped', 'Unconfirmed player must be marked auto_dropped');
+
+  // Test self-reported ties auto-finalize without coordinator override + /tournament add-to-pod
+  const schedPodId = schedR1.pods[0].podId;
+  const schedPodCh = await e2eGuild.channels.fetch((await queries.getPodById(schedPodId)).channel_id);
+  await slashCommands.handleSlashCommand(createMockInteraction({
+    guild: e2eGuild, channel: schedCh, user: adminUser, isAdmin: true,
+    commandName: 'tournament', subcommand: 'add-to-pod',
+    optionValues: { pod_id: schedPodId, player: schedUsers[5] }
+  }));
+  assert.strictEqual((await queries.getPodPlayers(schedPodId)).length, 6, '/tournament add-to-pod must add player back into active pod');
+
+  await tournamentManager.setPodLobbyCode(e2eGuild, schedPodId, 'TIE1');
+  await tournamentManager.handlePodStartMatch(createMockInteraction({
+    guild: e2eGuild, channel: schedPodCh, user: adminUser, isAdmin: true, customId: `pod_start_${schedPodId}`
+  }), schedPodId);
+  const tieRanks = [1, 1, 3, 4, 5, 6];
+  const schedPodPlayersNow = await queries.getPodPlayers(schedPodId);
+  for (let i = 0; i < schedPodPlayersNow.length; i++) {
+    await tournamentManager.handlePlayerReportPlacement(createMockInteraction({
+      guild: e2eGuild, channel: schedPodCh,
+      user: { id: schedPodPlayersNow[i].user_id, username: schedPodPlayersNow[i].username },
+      customId: `pod_place_${schedPodId}_${tieRanks[i]}`
+    }), schedPodId, tieRanks[i]);
+  }
+  assert.strictEqual((await queries.getPodById(schedPodId)).status, 'completed', 'Self-reported tie [1,1,3,4,5,6] must auto-finalize without override');
   console.log('  ✅ Scheduled start, 2h/15m reminders, check-in, and Round 1 auto-drop verified.');
 
   console.log('\n======================================================');

@@ -204,6 +204,48 @@ function renderDashboardHtml({ oauthConfigured }) {
       );
     }
 
+    function openSetCodeModal(podId, currentCode) {
+      openModal(
+        'Set Lobby Code — Pod #' + (findPod(podId)?.pod_number || podId),
+        '<p class="muted" style="margin-top:0">Enter the 4-character alphanumeric in-game lobby code:</p>' +
+        '<input id="podCodeInput" maxlength="4" style="width:100%;text-transform:uppercase" value="' + esc(currentCode || '') + '" placeholder="e.g. X8Y1" />',
+        'Save Code',
+        '',
+        async () => {
+          const code = document.getElementById('podCodeInput').value.trim().toUpperCase();
+          if (!/^[A-Za-z0-9]{4}$/.test(code)) {
+            toast('Lobby code must be 4 alphanumeric characters.', true);
+            return false;
+          }
+          return await doAction('set_pod_code', { podId, code });
+        }
+      );
+    }
+
+    function openAddPlayerModal(podId) {
+      const isPod = Boolean(podId);
+      const title = isPod ? 'Add Player to Pod #' + (findPod(podId)?.pod_number || podId) : 'Add Player to Standings';
+      openModal(
+        title,
+        '<p class="muted" style="margin-top:0">Enter the player\\'s Discord User ID (and optional username if not cached):</p>' +
+        '<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<input id="addUserIdInput" placeholder="Discord User ID (e.g. 123456789012345678)" />' +
+        '<input id="addUsernameInput" placeholder="Username (optional for server members)" />' +
+        '</div>',
+        'Add Player',
+        '',
+        async () => {
+          const userId = document.getElementById('addUserIdInput').value.trim();
+          const username = document.getElementById('addUsernameInput').value.trim();
+          if (!userId) {
+            toast('Discord User ID is required.', true);
+            return false;
+          }
+          return await doAction(isPod ? 'add_to_pod' : 'add_player', isPod ? { podId, userId, username } : { userId, username });
+        }
+      );
+    }
+
     async function loadOverview() {
       const app = document.getElementById('app');
       const auth = document.getElementById('authArea');
@@ -294,7 +336,9 @@ function renderDashboardHtml({ oauthConfigured }) {
                 '<button class="sec" onclick="openOverrideModal(' + p.id + ')">Override</button>' +
                 (p.status === 'completed'
                   ? '<button class="warn" onclick="doAction(\\'restart_pod\\',{podId:' + p.id + '})">Restart Pod</button>'
-                  : '<button class="sec" onclick="doAction(\\'crash_replay\\',{podId:' + p.id + '})">Crash Replay</button>' +
+                  : '<button class="sec" onclick=\\'openSetCodeModal(' + p.id + ',' + JSON.stringify(p.lobby_code || '').replace(/'/g, '&#39;') + ')\\'>Set Code</button>' +
+                    '<button class="sec" onclick="openAddPlayerModal(' + p.id + ')">+ Player</button>' +
+                    '<button class="sec" onclick="doAction(\\'crash_replay\\',{podId:' + p.id + '})">Crash Replay</button>' +
                     '<button class="warn" onclick="openTwoPlayerModal(\\'rule_stuck\\',' + p.id + ')">Rule Stuck</button>' +
                     '<button class="warn" onclick="openTwoPlayerModal(\\'crash_two\\',' + p.id + ')">Crash 2P</button>') +
               '</div></div>';
@@ -324,7 +368,9 @@ function renderDashboardHtml({ oauthConfigured }) {
             '</div>';
         }
 
-        html += '<div class="card"><h3 style="margin-top:0">Standings (' + standings.length + ')</h3>' +
+        html += '<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px">' +
+          '<h3 style="margin:0">Standings (' + standings.length + ')</h3>' +
+          '<button class="sec" onclick="openAddPlayerModal(0)">+ Add Player</button></div>' +
           '<table><thead><tr><th>#</th><th>Player</th><th>Status</th>' + (t.start_time ? '<th>Check-In</th>' : '') + '<th>Swiss</th><th>Carry-Over</th><th>Finals</th><th>1sts</th><th>Action</th></tr></thead><tbody>' +
           standings.map((s, idx) =>
             '<tr><td>' + (idx + 1) + '</td><td>' + esc(s.username) + (s.is_eligible_to_win ? ' 🎯' : '') + '</td>' +

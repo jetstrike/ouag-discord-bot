@@ -121,6 +121,13 @@ const builder = new SlashCommandBuilder()
   )
   .addSubcommand(sub =>
     sub
+      .setName('add-to-pod')
+      .setDescription('Coordinator manually adds a player to an active pod (and standings if needed)')
+      .addIntegerOption(opt => opt.setName('pod_id').setDescription('Pod ID').setRequired(true))
+      .addUserOption(opt => opt.setName('player').setDescription('Player to add to the pod').setRequired(true))
+  )
+  .addSubcommand(sub =>
+    sub
       .setName('drop-player')
       .setDescription('Coordinator drops a player from the tournament')
       .addUserOption(opt => opt.setName('player').setDescription('Player to drop').setRequired(true))
@@ -358,8 +365,26 @@ async function handle(interaction, guild) {
   if (sub === 'add-player') {
     if (!requireCoordinator(interaction, member, activeTourney, 'manually add players')) return;
     const targetUser = options.getUser('player');
-    await queries.registerParticipant(activeTourney.id, targetUser.id, targetUser.username);
+    await queries.registerParticipant(activeTourney.id, targetUser.id, targetUser.username, 1);
+    webhookService.notifyWebhooks('player_registered').catch(() => null);
     return interaction.reply({ content: `✅ Registered <@${targetUser.id}> for **${activeTourney.name}**.`, flags: MessageFlags.Ephemeral });
+  }
+
+  if (sub === 'add-to-pod') {
+    if (!requireCoordinator(interaction, member, activeTourney, 'add players to a pod')) return;
+    const podId = options.getInteger('pod_id');
+    const targetUser = options.getUser('player');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const targetPod = await queries.getPodById(podId);
+    if (!targetPod || targetPod.tournament_id !== activeTourney.id) {
+      return await interaction.editReply(`❌ Pod #${podId} does not belong to **${activeTourney.name}**.`);
+    }
+    try {
+      await tournamentManager.addPlayerToPod(guild, podId, targetUser.id, targetUser.username);
+      return await interaction.editReply(`✅ Added <@${targetUser.id}> to **Pod #${targetPod.pod_number}** (and standings).`);
+    } catch (err) {
+      return await interaction.editReply(`❌ ${err.message}`);
+    }
   }
 
   if (sub === 'drop-player') {

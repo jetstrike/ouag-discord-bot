@@ -323,6 +323,19 @@ function createWebServer(client) {
           webhookService.notifyWebhooks('player_checked_in').catch(() => null);
           return sendJson(res, 200, { message: 'Player marked as checked in.' });
         }
+        if (action === 'add_player') {
+          const userId = String(body.userId || '').trim();
+          let username = String(body.username || '').trim();
+          if (!userId) return sendJson(res, 400, { error: 'Discord User ID is required.' });
+          if (!username && /^\d{17,20}$/.test(userId)) {
+            const m = await guild.members.fetch(userId).catch(() => null);
+            username = m?.user?.username || '';
+          }
+          if (!username) return sendJson(res, 400, { error: 'Username is required if member lookup fails.' });
+          await queries.registerParticipant(tourney.id, userId, username, 1);
+          webhookService.notifyWebhooks('player_registered').catch(() => null);
+          return sendJson(res, 200, { message: `Added ${username} to tournament standings.` });
+        }
 
         // Pod-scoped actions
         const podId = parseInt(body.podId, 10);
@@ -346,6 +359,22 @@ function createWebServer(client) {
         if (action === 'restart_pod') {
           await podManager.restartPod(guild, podId);
           return sendJson(res, 200, { message: `Pod #${pod.pod_number} restarted.` });
+        }
+        if (action === 'set_pod_code') {
+          const updated = await podManager.setPodLobbyCode(guild, podId, String(body.code || ''));
+          return sendJson(res, 200, { message: `Pod #${pod.pod_number} lobby code set to ${updated.lobby_code}.` });
+        }
+        if (action === 'add_to_pod') {
+          const userId = String(body.userId || '').trim();
+          let username = String(body.username || '').trim();
+          if (!userId) return sendJson(res, 400, { error: 'Discord User ID is required.' });
+          if (!username && /^\d{17,20}$/.test(userId)) {
+            const m = await guild.members.fetch(userId).catch(() => null);
+            username = m?.user?.username || '';
+          }
+          if (!username) return sendJson(res, 400, { error: 'Username is required if member lookup fails.' });
+          await podManager.addPlayerToPod(guild, podId, userId, username);
+          return sendJson(res, 200, { message: `Added ${username} to Pod #${pod.pod_number}.` });
         }
 
         if (action === 'rule_stuck') {

@@ -130,7 +130,7 @@ async function handlePlayerReportPlacement(interaction, podId, placement) {
   if (reportedCount === players.length) {
     const targetGuild = interaction.guild || (interaction.guildId ? await interaction.client.guilds.fetch(interaction.guildId).catch(() => null) : null);
     if (targetGuild) {
-      await finalizePodResults(targetGuild, pod, updatedPlayers, round, tournament, { allowTies: false });
+      await finalizePodResults(targetGuild, pod, updatedPlayers, round, tournament, { allowTies: true });
     }
   }
 }
@@ -499,12 +499,90 @@ async function handlePlayerDrop(guild, tournament, userId, podId = 0) {
       }
 
       if (refreshedPod.status === 'started' && updatedPlayers.every(p => p.placement !== null) && guild) {
-        await finalizePodResults(guild, refreshedPod, updatedPlayers, round, tournament, { allowTies: false });
+        await finalizePodResults(guild, refreshedPod, updatedPlayers, round, tournament, { allowTies: true });
       }
     }
   }
 
   webhookService.notifyWebhooks('player_dropped').catch(() => null);
+}
+
+/**
+ * Manually sets or updates a pod's 4-character lobby code from the admin web panel.
+ */
+async function setPodLobbyCode(guild, podId, code) {
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!config.LOBBY_CODE_REGEX.test(cleanCode)) {
+    throw new Error('Invalid lobby code. Must be exactly 4 alphanumeric characters (e.g. X8Y1).');
+  }
+  const pod = await queries.getPodById(podId);
+  if (!pod) throw new Error(`Pod #${podId} not found.`);
+  if (pod.status === 'completed') throw new Error(`Pod #${podId} is already completed.`);
+
+  await queries.updatePodCode(podId, cleanCode);
+  const updatedPod = await queries.getPodById(podId);
+  const players = await queries.getPodPlayers(podId);
+  const round = await queries.getRoundById(pod.round_id);
+  const tournament = await queries.getTournamentById(pod.tournament_id);
+
+  if (guild && updatedPod.channel_id) {
+    const channel = await guild.channels.fetch(updatedPod.channel_id).catch(() => null);
+    if (channel) {
+      await refreshPodEmbed(channel, updatedPod, players, round, tournament);
+      await channel.send({
+        content: `🔑 Lobby code set to **\`${cleanCode}\`** by a Coordinator! Players can now join and click **Start Match**.`
+      }).catch(() => null);
+    }
+  }
+
+  webhookService.notifyWebhooks('pod_code_set').catch(() => null);
+  return updatedPod;
+}
+
+/**
+ * Manually adds a player to the tournament (if needed) and assigns them into an active pod.
+ */
+async function addPlayerToPod(guild, podId, userId, username) {
+  const pod = await queries.getPodById(podId);
+  if (!pod) throw new Error(`Pod #${podId} not found.`);
+  if (pod.status === 'completed') throw new Error(`Pod #${podId} is already completed. Restart the pod first if needed.`);
+
+  const tournament = await queries.getTournamentById(pod.tournament_id);
+  const round = await queries.getRoundById(pod.round_id);
+  const players = await queries.getPodPlayers(podId);
+
+  if (players.some(p => p.user_id === userId)) {
+    throw new Error(`Player ${username} is already in Pod #${pod.pod_number}.`);
+  }
+
+  await queries.registerParticipant(tournament.id, userId, username, 1);
+  await queries.addPodPlayer(podId, tournament.id, userId, username);
+
+  const updatedPlayers = await queries.getPodPlayers(podId);
+  if (guild && pod.channel_id) {
+    const room = await guild.channels.fetch(pod.channel_id).catch(() => null);
+    if (room) {
+      if (/^\d{17,20}$/.test(userId)) {
+        if (room.isThread()) {
+          await room.members.add(userId).catch(() => null);
+        } else if (room.permissionOverwrites?.edit) {
+          await room.permissionOverwrites.edit(userId, {
+            ViewChannel: true,
+            SendMessages: true,
+            EmbedLinks: true
+          }).catch(() => null);
+        }
+      }
+      await refreshPodEmbed(room, pod, updatedPlayers, round, tournament);
+      const ping = /^\d{17,20}$/.test(userId) ? `<@${userId}>` : `**${username}**`;
+      await room.send({
+        content: `➕ ${ping} was manually added to this pod by a Coordinator.`
+      }).catch(() => null);
+    }
+  }
+
+  webhookService.notifyWebhooks('pod_player_added').catch(() => null);
+  return updatedPlayers;
 }
 
 module.exports = {
@@ -518,5 +596,7 @@ module.exports = {
   simulatePodMatch,
   overridePodPlacements,
   restartPod,
-  handlePlayerDrop
+  handlePlayerDrop,
+  setPodLobbyCode,
+  addPlayerToPod
 };
