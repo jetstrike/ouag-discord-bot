@@ -1,3 +1,4 @@
+require('node:dns').setDefaultResultOrder('ipv4first');
 const { Client, GatewayIntentBits, REST, Routes, Events, MessageFlags } = require('discord.js');
 const config = require('./config');
 const db = require('./database/db');
@@ -66,7 +67,8 @@ client.once(Events.ClientReady, async () => {
 // Interaction Event
 client.on('interactionCreate', async (interaction) => {
   const name = interaction.commandName || interaction.customId || 'unknown';
-  console.log(`[Interaction] Received '${name}' from ${interaction.user?.tag || interaction.user?.id} in guild ${interaction.guildId}`);
+  const lagMs = Date.now() - interaction.createdTimestamp;
+  console.log(`[Interaction] Received '${name}' from ${interaction.user?.tag || interaction.user?.id} in guild ${interaction.guildId} (lag: ${lagMs}ms)`);
   try {
     // 1. Slash Commands
     if (interaction.isChatInputCommand()) {
