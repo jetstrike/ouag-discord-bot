@@ -295,7 +295,7 @@ function createStandingsEmbed(tournament, standings, stage = 'swiss', cutCount =
                 `• Carry-Over Points stored for Finals (1st: 4pts, 2nd: 2pts) and serve as 1st tiebreaker.`;
 
   if (tournament.current_round === 3 && cutCount > 0) {
-    subText += `\n\n⚠️ **Round 3 Cut Active**: Bottom third (${cutCount} players) have been eliminated.`;
+    subText += `\n\n⚠️ **Round 3 Cut Active**: ${cutCount} player(s) have been eliminated (30% cut, remaining rounded up to a multiple of 6).`;
   }
 
   embed.setDescription(subText);
@@ -422,7 +422,7 @@ function createRegistrationEmbed(tournament, participantCount = 0) {
       startLine +
       `**Tournament Structure** (Chekhov's Gum Format):\n` +
       `• **Swiss Stage**: 4 Swiss Rounds with random seeding & balanced lobby sizes.\n` +
-      `• **Round 3 Cut**: Bottom third of players eliminated after Round 3.\n` +
+      `• **Round 3 Cut**: 30% of players eliminated after Round 3 (remaining rounded up to a multiple of 6).\n` +
       `• **Carry-Over Points**: 1st = 4 pts, 2nd = 2 pts (banked for Finals).\n` +
       `• **Finals Stage**: Top 6 advance. Reach 20+ Finals Points and take 1st place to win!\n\n` +
       `Click **Register** below to enter the tournament!`

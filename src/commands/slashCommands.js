@@ -27,7 +27,7 @@ async function handleSlashCommand(interaction) {
         `• **Swiss Stage**: 4 Swiss Rounds with random seeding & balanced lobby sizes (Rule B.1 & B.2).\n` +
         `• **Swiss Scoring**: 1st=6, 2nd=4, 3rd=3, 4th=2, 5th=1, 6th=0 (ties split points).\n` +
         `• **Carry-Over Points**: 1st=4, 2nd=2 (banked for Finals & used as 1st tiebreaker).\n` +
-        `• **Round 3 Cut**: Bottom third of players are eliminated after Round 3.\n` +
+        `• **Round 3 Cut**: 30% of players are eliminated after Round 3 (remaining rounded up to a multiple of 6).\n` +
         `• **Finals Break**: 15-minute break after Round 4; Top 6 players advance.\n` +
         `• **Finals Win Condition**: Accumulate **20+ Finals Points** to become eligible, then finish **1st Place** in a Finals lobby to become Tournament Champion! 🏆`,
       flags: MessageFlags.Ephemeral

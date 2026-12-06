@@ -96,6 +96,24 @@ async function handlePodStartMatch(interaction, podId) {
   });
 
   await refreshPodEmbed(interaction.channel, updatedPod, players, round, tournament);
+
+  const allPodsInRound = await queries.getPodsForRound(pod.round_id);
+  if (
+    allPodsInRound.length > 0 &&
+    allPodsInRound.every(p => p.status === 'started' || p.status === 'completed') &&
+    (await queries.claimRoundSpectatorAnnouncement(pod.round_id))
+  ) {
+    const targetChannelId = tournament?.results_channel_id || tournament?.tournament_channel_id;
+    const targetChannel = targetChannelId ? await interaction.client.channels.fetch(targetChannelId).catch(() => null) : null;
+    if (targetChannel) {
+      const roundLabel = round?.is_finals ? `Finals Lobby #${round.finals_round_number}` : `Round ${round?.round_number || ''}`;
+      const lines = allPodsInRound.map(p => `• **Pod ${p.pod_number}:** \`${p.lobby_code || 'N/A'}\``);
+      await targetChannel.send({
+        content: `🎥 **${roundLabel} — All Lobbies Started! Spectator Codes:**\n${lines.join('\n')}`
+      }).catch(() => null);
+    }
+  }
+
   webhookService.notifyWebhooks('pod_started').catch(() => null);
 }
 

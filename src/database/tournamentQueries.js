@@ -245,6 +245,14 @@ async function completeRound(roundId) {
   return res.changes > 0;
 }
 
+async function claimRoundSpectatorAnnouncement(roundId) {
+  const res = await db.run(
+    `UPDATE tournament_rounds SET spectator_posted = 1 WHERE id = ? AND (spectator_posted = 0 OR spectator_posted IS NULL)`,
+    [roundId]
+  );
+  return res.changes > 0;
+}
+
 async function reopenRound(roundId) {
   await db.run(`UPDATE tournament_rounds SET status = 'in_progress' WHERE id = ?`, [roundId]);
 }
@@ -556,6 +564,7 @@ module.exports = {
   getRoundByTournamentAndNumber,
   claimNextRound,
   completeRound,
+  claimRoundSpectatorAnnouncement,
   reopenRound,
   rollbackFailedRound,
   createPod,

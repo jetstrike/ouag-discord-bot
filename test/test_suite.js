@@ -184,7 +184,12 @@ async function runTests() {
   console.log('  ✅ Swiss & Carry-Over point calculations verified.');
 
   // 5. Round 3 Cut (Rule B.5)
-  console.log('\n[Test 5] Testing Round 3 Cut (Eliminate bottom third)...');
+  console.log('\n[Test 5] Testing Round 3 Cut (30% cut, remaining rounded up to multiple of 6)...');
+  const calcRound3Cut = (n) => Math.max(0, n - Math.min(n, Math.ceil((n * 0.7) / 6) * 6));
+  assert.strictEqual(calcRound3Cut(24), 6, '24 * 0.7 = 16.8 -> 18 remaining -> 6 cut');
+  assert.strictEqual(calcRound3Cut(35), 5, '35 * 0.7 = 24.5 -> 30 remaining -> 5 cut');
+  assert.strictEqual(calcRound3Cut(18), 0, '18 * 0.7 = 12.6 -> 18 remaining -> 0 cut');
+
   const tourneyId = await queries.createTournament({
     guildId: 'cut_guild',
     name: 'Cut Test Tournament',
@@ -193,28 +198,28 @@ async function runTests() {
     createdBy: 'admin'
   });
 
-  // Register 35 players
-  for (let i = 1; i <= 35; i++) {
+  // Register 24 players
+  for (let i = 1; i <= 24; i++) {
     await queries.registerParticipant(tourneyId, `p_${i}`, `Player_${i}`);
     // Give varying points so we have clear rankings
     await queries.applySwissScores(tourneyId, `p_${i}`, i, 0, false);
   }
 
   const beforeCut = await queries.getParticipants(tourneyId, true);
-  assert.strictEqual(beforeCut.length, 35);
+  assert.strictEqual(beforeCut.length, 24);
 
-  // Bottom third of 35 is Math.floor(35 / 3) = 11 players
-  const cutCount = Math.floor(beforeCut.length / 3);
-  assert.strictEqual(cutCount, 11);
+  // 24 * 0.7 = 16.8 -> rounded up to multiple of 6 = 18 remaining -> 6 eliminated
+  const cutCount = calcRound3Cut(beforeCut.length);
+  assert.strictEqual(cutCount, 6);
 
   const eliminated = await queries.eliminateBottomThird(tourneyId, cutCount);
-  assert.strictEqual(eliminated.length, 11);
+  assert.strictEqual(eliminated.length, 6);
 
   const afterCut = await queries.getParticipants(tourneyId, true);
-  assert.strictEqual(afterCut.length, 24, '24 players should remain after cut');
-  // Lowest point player remaining should be p_12
-  assert.strictEqual(afterCut[afterCut.length - 1].user_id, 'p_12');
-  console.log('  ✅ Round 3 Cut verified (35 players -> bottom 11 eliminated, 24 remain).');
+  assert.strictEqual(afterCut.length, 18, '18 players should remain after cut');
+  // Lowest point player remaining should be p_7
+  assert.strictEqual(afterCut[afterCut.length - 1].user_id, 'p_7');
+  console.log('  ✅ Round 3 Cut verified (24 players -> 6 eliminated, 18 remain).');
 
   // 6. Finals Match-Point Format (Rules A.2, E.2, E.3, E.4)
   console.log('\n[Test 6] Testing Finals Format & "Checkmate" Win Condition...');
@@ -750,6 +755,9 @@ async function runTests() {
     `SELECT p.* FROM tournament_pods p JOIN tournament_rounds r ON p.round_id = r.id WHERE p.tournament_id = ? AND r.is_finals = 1 ORDER BY p.id DESC LIMIT 1`,
     [tourney.id]
   ))[0];
+  assert.strictEqual(finalsPod2.channel_id, finalsPod1.channel_id, 'Finals Lobby #2 must reuse the same Finals channel to preserve chat history');
+  assert(await e2eGuild.channels.fetch(finalsPod1.channel_id), 'Finals channel must not be deleted on next-finals-round');
+  assert([...e2eGuild._messages.values()].some(m => m.channelId === resultsCh.id && m.payload?.content && m.payload.content.includes('Finals Lobby #1 Concluded')), 'Standings must be posted in results_channel_id');
   await slashCommands.handleSlashCommand(createMockInteraction({
     guild: e2eGuild, channel: tourneyCh, user: adminUser, isAdmin: true,
     commandName: 'tournament', subcommand: 'crash-two',
@@ -1223,6 +1231,10 @@ async function runTests() {
   await tournamentManager.handlePodStartMatch(createMockInteraction({
     guild: e2eGuild, channel: schedPodCh, user: adminUser, isAdmin: true, customId: `pod_start_${schedPodId}`
   }), schedPodId);
+  assert(
+    [...e2eGuild._messages.values()].some(m => m.channelId === schedCh.id && m.payload?.content && m.payload.content.includes('Spectator Codes:') && m.payload.content.includes('TIE1')),
+    'Spectator lobby codes must be posted once all pods in the round have started'
+  );
   const tieRanks = [1, 1, 3, 4, 5, 6];
   const schedPodPlayersNow = await queries.getPodPlayers(schedPodId);
   for (let i = 0; i < schedPodPlayersNow.length; i++) {

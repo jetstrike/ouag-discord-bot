@@ -141,6 +141,7 @@ async function startFinalsRound(guild, tournamentId) {
   }
 
   let prevRoundToCleanup = null;
+  let existingFinalsChannelId = null;
   if (tournament.finals_round_number > 0) {
     const prevFinalsRound = await queries.getRoundByTournamentAndNumber(tournamentId, tournament.finals_round_number, 1);
     if (prevFinalsRound) {
@@ -148,7 +149,7 @@ async function startFinalsRound(guild, tournamentId) {
       if (prevPods.some(p => p.status !== 'completed')) {
         throw new Error(`Finals Lobby #${tournament.finals_round_number} is still in progress. Finish or rule it before starting the next lobby.`);
       }
-      prevRoundToCleanup = prevFinalsRound;
+      existingFinalsChannelId = prevPods[0]?.channel_id || null;
     }
   } else if (tournament.current_round > 0) {
     prevRoundToCleanup = await queries.getRoundByTournamentAndNumber(tournamentId, tournament.current_round, 0);
@@ -174,7 +175,17 @@ async function startFinalsRound(guild, tournamentId) {
     }
 
     const podData = await queries.getPodById(podId);
-    const room = await channelManager.createPodRoom(guild, tournament, podData, finalsRoundNumber, true, finalists);
+    let room = null;
+    if (existingFinalsChannelId) {
+      room = await guild.channels.fetch(existingFinalsChannelId).catch(() => null);
+      if (room && room.isThread && room.isThread()) {
+        if (room.archived) await room.setArchived(false).catch(() => null);
+        if (room.locked) await room.setLocked(false).catch(() => null);
+      }
+    }
+    if (!room) {
+      room = await channelManager.createPodRoom(guild, tournament, podData, finalsRoundNumber, true, finalists);
+    }
     roomName = room.name;
 
     const podMessagePayload = embeds.createTournamentPodMessage(podData, finalists, finalsRoundNumber, true, finalsRoundNumber);
@@ -205,7 +216,8 @@ async function startFinalsRound(guild, tournamentId) {
  * Handles round transitions, Round 3 Cut, 15-Minute Finals Break, and Champion crowning.
  */
 async function handleRoundCompletion(guild, tournament, round, isFinals, champion) {
-  const tourneyChannel = await guild.channels.fetch(tournament.tournament_channel_id).catch(() => null);
+  const tourneyChannelId = tournament.results_channel_id || tournament.tournament_channel_id;
+  const tourneyChannel = tourneyChannelId ? await guild.channels.fetch(tourneyChannelId).catch(() => null) : null;
   if (!tourneyChannel) return;
 
   if (isFinals) {
@@ -215,7 +227,6 @@ async function handleRoundCompletion(guild, tournament, round, isFinals, champio
     if (champion) {
       await queries.updateTournamentStatus(tournament.id, 'completed');
       await queries.updateTournamentStage(tournament.id, 'completed');
-      await cleanupRoundPodRooms(guild, tournament, round.id);
 
       await tourneyChannel.send({
         content: `👑 **CONGRATULATIONS TO THE ONCE UPON A GALAXY CHAMPION!** 👑\n` +
@@ -238,10 +249,12 @@ async function handleRoundCompletion(guild, tournament, round, isFinals, champio
   const currentRoundNum = round.round_number;
   let cutCount = 0;
 
-  // Rule B.5: Round 3 Cut (Eliminate bottom third)
+  // Rule B.5: Round 3 Cut (30% cut, remaining rounded up to nearest multiple of 6)
   if (currentRoundNum === config.TOURNAMENT_RULES.CUT_ROUND) {
     const activeParticipants = await queries.getParticipants(tournament.id, true);
-    cutCount = Math.floor(activeParticipants.length / 3);
+    const activeCount = activeParticipants.length;
+    const targetRemaining = Math.min(activeCount, Math.ceil((activeCount * 0.7) / 6) * 6);
+    cutCount = Math.max(0, activeCount - targetRemaining);
 
     if (cutCount > 0) {
       const eliminated = await queries.eliminateBottomThird(tournament.id, cutCount);
@@ -271,7 +284,7 @@ async function handleRoundCompletion(guild, tournament, round, isFinals, champio
 
   let announcement = `🏁 **Swiss Round ${currentRoundNum} is complete!**\n`;
   if (currentRoundNum === 3) {
-    announcement += `⚠️ **Round 3 Cut Applied**: The bottom third (${cutCount} players) have been eliminated.\n` +
+    announcement += `⚠️ **Round 3 Cut Applied**: ${cutCount} player(s) have been eliminated (30% cut, remaining rounded up to a multiple of 6).\n` +
                     `Remaining players advance to **Swiss Round 4**!`;
   } else {
     announcement += `Coordinators can begin the next round with \`/tournament next-round\`!`;

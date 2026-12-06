@@ -127,6 +127,7 @@ function createTablesSqlite() {
       round_number INTEGER NOT NULL,
       is_finals INTEGER DEFAULT 0,
       status TEXT DEFAULT 'in_progress', -- in_progress, completed
+      spectator_posted INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -182,6 +183,7 @@ function createTablesSqlite() {
   ensureColumnSqlite('tournament_participants', 'finals_points', 'REAL DEFAULT 0.0');
   ensureColumnSqlite('tournament_participants', 'is_eligible_to_win', 'INTEGER DEFAULT 0');
   ensureColumnSqlite('tournament_participants', 'checked_in', 'INTEGER DEFAULT 0');
+  ensureColumnSqlite('tournament_rounds', 'spectator_posted', 'INTEGER DEFAULT 0');
   ensureColumnSqlite('tournament_pod_players', 'carry_over_awarded', 'REAL DEFAULT 0.0');
   ensureColumnSqlite('tournament_pod_players', 'finals_points_awarded', 'REAL DEFAULT 0.0');
 
@@ -262,6 +264,7 @@ async function createTablesTiDB() {
       round_number INT NOT NULL,
       is_finals INT DEFAULT 0,
       status VARCHAR(32) DEFAULT 'in_progress',
+      spectator_posted INT DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
@@ -325,6 +328,7 @@ async function createTablesTiDB() {
   await ensureColumnTiDB('tournaments', 'reminder_2h_sent', 'INT DEFAULT 0');
   await ensureColumnTiDB('tournaments', 'reminder_15m_sent', 'INT DEFAULT 0');
   await ensureColumnTiDB('tournament_participants', 'checked_in', 'INT DEFAULT 0');
+  await ensureColumnTiDB('tournament_rounds', 'spectator_posted', 'INT DEFAULT 0');
 
   console.log('[Database] TiDB / MySQL tables initialized.');
 }
