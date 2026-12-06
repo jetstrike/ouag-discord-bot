@@ -138,4 +138,23 @@ process.on('uncaughtException', (err) => {
   console.error('[Uncaught Exception]:', err);
 });
 
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Bot] Received ${signal}. Flushing database and shutting down...`);
+  try {
+    await db.closeDb();
+  } catch (err) {
+    console.error('[Bot] Error closing database:', err);
+  }
+  try {
+    client.destroy();
+  } catch (err) {}
+  process.exit(0);
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+
 start();

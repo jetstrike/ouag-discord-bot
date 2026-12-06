@@ -361,8 +361,27 @@ async function run(sql, params = []) {
   }
 }
 
+async function closeDb() {
+  if (sqliteDb) {
+    try {
+      sqliteDb.pragma('wal_checkpoint(TRUNCATE)');
+    } catch (e) {}
+    try {
+      sqliteDb.close();
+    } catch (e) {}
+    sqliteDb = null;
+  }
+  if (mysqlPool) {
+    try {
+      await mysqlPool.end();
+    } catch (e) {}
+    mysqlPool = null;
+  }
+}
+
 module.exports = {
   initDb,
+  closeDb,
   all,
   get,
   run
