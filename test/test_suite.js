@@ -342,6 +342,21 @@ async function runTests() {
   for (const field of standingsEmbed.data.fields) {
     assert(field.value.length <= 1024, `Field ${field.name} length (${field.value.length}) exceeds 1024!`);
   }
+
+  const mockFinalists = [
+    { user_id: 'f1', username: 'NoLucksGiven', finals_points: 38, carry_over_points: 8 },
+    { user_id: 'f2', username: 'Crila Peoty', finals_points: 36, carry_over_points: 6 },
+    { user_id: 'f3', username: 'DeadlyQueen', finals_points: 31, carry_over_points: 6 },
+    { user_id: 'f4', username: 'Rowan', finals_points: 28, carry_over_points: 14 },
+    { user_id: 'f5', username: 'FishingEnjoyer', finals_points: 23, carry_over_points: 8 },
+    { user_id: 'f6', username: 'Ghadren', finals_points: 12, carry_over_points: 6 }
+  ];
+  const champEmbed = embeds.createStandingsEmbed(testTournament, mockFinalists, 'finals', 0, mockFinalists[2]);
+  assert.strictEqual(champEmbed.data.fields[0].name, '👑 Tournament Champion');
+  assert(champEmbed.data.fields[0].value.includes('DeadlyQueen'), 'Champion field must show DeadlyQueen');
+  assert.strictEqual(champEmbed.data.fields[1].name, '🏅 Final Standings');
+  assert(!champEmbed.data.fields[1].value.includes('DeadlyQueen'), 'Final Standings must show only remaining 5 players');
+  assert(champEmbed.data.fields[1].value.includes('`#2`') && champEmbed.data.fields[1].value.includes('`#6`'), 'Remaining 5 players must be ranked #2-#6');
   console.log('  ✅ Embed character limits & multi-field chunking verified.');
 
   // 9. Drop & Issue Report UI & Components Verification

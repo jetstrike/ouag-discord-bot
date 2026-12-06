@@ -222,7 +222,7 @@ async function handleRoundCompletion(guild, tournament, round, isFinals, champio
 
   if (isFinals) {
     const finalists = await queries.getFinalists(tournament.id);
-    const standingsEmbed = embeds.createStandingsEmbed(tournament, finalists, 'finals');
+    const standingsEmbed = embeds.createStandingsEmbed(tournament, finalists, 'finals', 0, champion);
 
     if (champion) {
       await queries.updateTournamentStatus(tournament.id, 'completed');

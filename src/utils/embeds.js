@@ -258,7 +258,7 @@ function createMatchResultsEmbed(tournament, roundNumber, podNumber, resultsWith
 /**
  * Creates Tournament Standings leaderboard with Cut Line and Finals Qualification.
  */
-function createStandingsEmbed(tournament, standings, stage = 'swiss', cutCount = 0) {
+function createStandingsEmbed(tournament, standings, stage = 'swiss', cutCount = 0, champion = null) {
   const isFinals = stage === 'finals';
 
   const embed = new EmbedBuilder()
@@ -272,17 +272,31 @@ function createStandingsEmbed(tournament, standings, stage = 'swiss', cutCount =
       `*(Carry-Over points from Swiss are included in Starting Finals Points)*`
     );
 
-    const lines = standings.map((player, index) => {
-      const rank = index + 1;
-      const isLive = (player.finals_points >= config.TOURNAMENT_RULES.FINALS_WIN_THRESHOLD || player.is_eligible_to_win);
-      const liveBadge = isLive ? ' 🎯 **[ELIGIBLE TO WIN]**' : '';
+    const formatUser = (player) => {
       const isMock = !/^\d{17,20}$/.test(player.user_id);
-      const userDisplay = isMock ? `**${player.username || player.user_id}**` : `<@${player.user_id}>`;
-      return `\`#${rank}\` ${userDisplay} — **${player.finals_points} Finals Pts** (Started w/ ${player.carry_over_points} Carry-Over)${liveBadge}`;
+      return isMock ? `**${player.username || player.user_id}**` : `<@${player.user_id}>`;
+    };
+
+    let displayedStandings = standings;
+    if (champion) {
+      const champRecord = standings.find(p => p.user_id === champion.user_id) || champion;
+      embed.addFields({
+        name: '👑 Tournament Champion',
+        value: `🥇 ${formatUser(champRecord)} — **${champRecord.finals_points} Finals Pts** (Started w/ ${champRecord.carry_over_points} Carry-Over)`
+      });
+      displayedStandings = standings.filter(p => p.user_id !== champion.user_id);
+    }
+
+    const rankOffset = champion ? 2 : 1;
+    const lines = displayedStandings.map((player, index) => {
+      const rank = index + rankOffset;
+      const isLive = !champion && (player.finals_points >= config.TOURNAMENT_RULES.FINALS_WIN_THRESHOLD || player.is_eligible_to_win);
+      const liveBadge = isLive ? ' 🎯 **[ELIGIBLE TO WIN]**' : '';
+      return `\`#${rank}\` ${formatUser(player)} — **${player.finals_points} Finals Pts** (Started w/ ${player.carry_over_points} Carry-Over)${liveBadge}`;
     });
 
     embed.addFields({
-      name: '👑 Finalists Leaderboard',
+      name: champion ? '🏅 Final Standings' : '👑 Finalists Leaderboard',
       value: lines.join('\n') || '*No finalists registered*'
     });
 
