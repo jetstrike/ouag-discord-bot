@@ -338,7 +338,9 @@ async function runTests() {
   }));
   const testTournament = { id: 1, name: 'Stress Test Tourney', current_round: 2 };
   const standingsEmbed = embeds.createStandingsEmbed(testTournament, mockStandings, 'swiss');
-  assert(standingsEmbed.data.fields.length >= 3, 'Should chunk 25 players across multiple fields');
+  assert(standingsEmbed.data.fields.length >= 4, 'Should chunk 25 players into groups of 6');
+  assert.strictEqual(standingsEmbed.data.fields[0].name, '🏅 Standings (Ranks 1–6)');
+  assert.strictEqual(standingsEmbed.data.fields[1].name, '🏅 Standings (Ranks 7–12)');
   for (const field of standingsEmbed.data.fields) {
     assert(field.value.length <= 1024, `Field ${field.name} length (${field.value.length}) exceeds 1024!`);
   }

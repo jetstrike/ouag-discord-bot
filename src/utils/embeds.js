@@ -339,12 +339,13 @@ function createStandingsEmbed(tournament, standings, stage = 'swiss', cutCount =
     );
   });
 
-  // Chunk lines so no embed field value ever exceeds 1000 characters (Discord limit 1024)
-  const CHUNK_SIZE = 8;
+  // Chunk lines in groups of 6 (matching lobby size) so no embed field exceeds 1024 chars
+  const CHUNK_SIZE = 6;
+  const MAX_SHOWN = 36;
   if (lines.length === 0) {
     embed.addFields({ name: '🏅 Active Standings', value: '*No active players remaining.*' });
   } else {
-    for (let i = 0; i < lines.length && i < 32; i += CHUNK_SIZE) {
+    for (let i = 0; i < lines.length && i < MAX_SHOWN; i += CHUNK_SIZE) {
       const chunk = lines.slice(i, i + CHUNK_SIZE);
       const startRank = i + 1;
       const endRank = i + chunk.length;
@@ -358,10 +359,10 @@ function createStandingsEmbed(tournament, standings, stage = 'swiss', cutCount =
       });
     }
 
-    if (lines.length > 32) {
+    if (lines.length > MAX_SHOWN) {
       embed.addFields({
         name: 'Additional Players',
-        value: `*...and ${lines.length - 32} more players.*`
+        value: `*...and ${lines.length - MAX_SHOWN} more players.*`
       });
     }
   }
