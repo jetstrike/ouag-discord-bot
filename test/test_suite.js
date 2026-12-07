@@ -1335,7 +1335,16 @@ async function runTests() {
 
   const avpCut = await queries.eliminateBottomThird(avpTourneyId, 1);
   assert.deepStrictEqual(avpCut, ['avp_bad'], 'AVP tiebreaker must eliminate worse average placement (4 vs 2) regardless of username');
-  console.log('  ✅ Double drop (both 5th), AVP tiebreaker, and concurrent override guard verified.');
+
+  // 17d. Finals drop + replacement player allows advancing to next Finals round
+  await queries.updateTournamentStage(tourney.id, 'finals');
+  await queries.unregisterParticipant(tourney.id, e2eFinalists[5].user_id);
+  assert.strictEqual((await queries.getFinalists(tourney.id)).length, 5, 'Dropping 1 finalist leaves 5');
+  await queries.registerParticipant(tourney.id, 'finals_sub_1', 'FinalsSub', 1);
+  assert.strictEqual((await queries.getFinalists(tourney.id)).length, 6, 'Adding a replacement during Finals must restore 6 finalists');
+  const nextFinalsAfterSub = await tournamentManager.startFinalsRound(e2eGuild, tourney.id);
+  assert(nextFinalsAfterSub.finalsRoundNumber >= 3, 'Should start next Finals round cleanly with replacement finalist');
+  console.log('  ✅ Double drop (both 5th), AVP tiebreaker, concurrent override guard, and Finals replacement verified.');
 
   console.log('\n======================================================');
   console.log('🎉 ALL TESTS PASSED! FULL CHEKHOV’S GUM FORMAT VERIFIED!');

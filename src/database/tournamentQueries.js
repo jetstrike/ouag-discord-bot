@@ -98,18 +98,31 @@ async function markReminderSent(tournamentId, type) {
 }
 
 async function registerParticipant(tournamentId, userId, username, checkedIn = 0) {
+  const tournament = await getTournamentById(tournamentId);
+  const inFinalsStage = tournament && (tournament.stage === 'finals' || tournament.stage === 'finals_break');
   const existing = await getParticipant(tournamentId, userId);
+
   if (existing) {
+    const nextStatus = (existing.status === 'finalist' || inFinalsStage) ? 'finalist' : 'registered';
+    const nextFinalsPts = nextStatus === 'finalist'
+      ? (existing.finals_points > 0 ? existing.finals_points : (existing.carry_over_points || 0))
+      : existing.finals_points;
+    const nextEligible = nextFinalsPts >= config.TOURNAMENT_RULES.FINALS_WIN_THRESHOLD ? 1 : (existing.is_eligible_to_win || 0);
+
     const res = await db.run(
-      `UPDATE tournament_participants SET status = 'registered', username = ?, checked_in = CASE WHEN ? = 1 THEN 1 ELSE checked_in END WHERE tournament_id = ? AND user_id = ?`,
-      [username, checkedIn ? 1 : 0, tournamentId, userId]
+      `UPDATE tournament_participants
+       SET status = ?, username = ?, finals_points = ?, is_eligible_to_win = ?,
+           checked_in = CASE WHEN ? = 1 THEN 1 ELSE checked_in END
+       WHERE tournament_id = ? AND user_id = ?`,
+      [nextStatus, username, nextFinalsPts, nextEligible, checkedIn ? 1 : 0, tournamentId, userId]
     );
     return res.changes > 0;
   }
 
+  const initialStatus = inFinalsStage ? 'finalist' : 'registered';
   await db.run(
-    `INSERT INTO tournament_participants (tournament_id, user_id, username, checked_in, status) VALUES (?, ?, ?, ?, 'registered')`,
-    [tournamentId, userId, username, checkedIn ? 1 : 0]
+    `INSERT INTO tournament_participants (tournament_id, user_id, username, checked_in, status) VALUES (?, ?, ?, ?, ?)`,
+    [tournamentId, userId, username, checkedIn ? 1 : 0, initialStatus]
   );
   return true;
 }
