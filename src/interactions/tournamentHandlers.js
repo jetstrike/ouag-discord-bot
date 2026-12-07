@@ -16,6 +16,25 @@ const channelManager = require('../managers/channelManager');
 const webhookService = require('../services/webhookService');
 const config = require('../config');
 
+const pendingRegEdits = new Map();
+
+function scheduleRegistrationEmbedUpdate(tournament, message) {
+  if (!message || typeof message.edit !== 'function') return;
+  const existing = pendingRegEdits.get(tournament.id);
+  if (existing) clearTimeout(existing);
+
+  const timer = setTimeout(async () => {
+    pendingRegEdits.delete(tournament.id);
+    try {
+      const participants = await queries.getParticipants(tournament.id, true);
+      const regMsg = embeds.createRegistrationEmbed(tournament, participants.length);
+      await message.edit(regMsg);
+    } catch (e) {}
+  }, 1500);
+  if (typeof timer.unref === 'function') timer.unref();
+  pendingRegEdits.set(tournament.id, timer);
+}
+
 async function handleTournamentButton(interaction) {
   const customId = interaction.customId;
 
@@ -32,10 +51,7 @@ async function handleTournamentButton(interaction) {
     await queries.registerParticipant(tournamentId, interaction.user.id, interaction.user.username);
     const participants = await queries.getParticipants(tournamentId, true);
 
-    try {
-      const regMsg = embeds.createRegistrationEmbed(tournament, participants.length);
-      await interaction.message.edit(regMsg);
-    } catch (e) {}
+    scheduleRegistrationEmbedUpdate(tournament, interaction.message);
 
     webhookService.notifyWebhooks('player_registered').catch(() => null);
     return interaction.editReply({
@@ -45,22 +61,22 @@ async function handleTournamentButton(interaction) {
 
   // 1b. Check-In / Reconfirmation
   if (customId.startsWith('tourney_checkin_')) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const tournamentId = parseInt(customId.replace('tourney_checkin_', ''), 10);
     const tournament = await queries.getTournamentById(tournamentId);
     if (!tournament || tournament.status !== 'registration') {
-      return interaction.reply({ content: '⚠️ Check-in is closed for this tournament.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '⚠️ Check-in is closed for this tournament.' });
     }
 
     const participant = await queries.getParticipant(tournamentId, interaction.user.id);
     if (!participant || participant.status !== 'registered') {
-      return interaction.reply({ content: '⚠️ You must be registered for this tournament to check in.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '⚠️ You must be registered for this tournament to check in.' });
     }
 
     await queries.setParticipantCheckedIn(tournamentId, interaction.user.id, 1);
     webhookService.notifyWebhooks('player_checked_in').catch(() => null);
-    return interaction.reply({
-      content: `✅ You are checked in for **${tournament.name}**! Good luck in Round 1.`,
-      flags: MessageFlags.Ephemeral
+    return interaction.editReply({
+      content: `✅ You are checked in for **${tournament.name}**! Good luck in Round 1.`
     });
   }
 
@@ -75,12 +91,7 @@ async function handleTournamentButton(interaction) {
     }
 
     const removed = await queries.unregisterParticipant(tournamentId, interaction.user.id);
-    const participants = await queries.getParticipants(tournamentId, true);
-
-    try {
-      const regMsg = embeds.createRegistrationEmbed(tournament, participants.length);
-      await interaction.message.edit(regMsg);
-    } catch (e) {}
+    scheduleRegistrationEmbedUpdate(tournament, interaction.message);
 
     return interaction.editReply({
       content: removed ? 'ℹ️ You have withdrawn from the tournament.' : 'You were not registered.'
@@ -116,18 +127,18 @@ async function handleTournamentButton(interaction) {
 
   // 4b. Pod Simulate Match
   if (customId.startsWith('pod_simulate_')) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const podId = parseInt(customId.replace('pod_simulate_', ''), 10);
     const pod = await queries.getPodById(podId);
     if (!pod) {
-      return interaction.reply({ content: '⚠️ Pod not found.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '⚠️ Pod not found.' });
     }
     const tournament = await queries.getTournamentById(pod.tournament_id);
 
     if (!tournamentManager.isCoordinator(interaction.member, tournament, interaction)) {
-      return interaction.reply({ content: '⚠️ Only Coordinators can simulate match results.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '⚠️ Only Coordinators can simulate match results.' });
     }
 
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const targetGuild = interaction.guild || (interaction.guildId ? await interaction.client.guilds.fetch(interaction.guildId).catch(() => null) : null);
     await tournamentManager.simulatePodMatch(targetGuild, podId);
     return await interaction.editReply(`⚡ Pod #${pod.pod_number} match successfully simulated and finalized!`);

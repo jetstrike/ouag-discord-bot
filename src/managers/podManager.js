@@ -172,49 +172,54 @@ async function finalizePodResults(guild, pod, players, round, tournament, { allo
     return;
   }
 
-  // Atomically claim pod completion to prevent concurrent submissions from double-scoring
-  const claimed = await queries.claimPodCompletion(pod.id);
-  if (!claimed) {
-    return;
-  }
-
   const isFinals = Boolean(round.is_finals);
   let champion = null;
 
-  if (isFinals) {
-    const finalsScores = scoring.calculateFinalsPodScores(players);
-    for (const report of finalsScores) {
-      const pId = report.userId || report.user_id;
-      const participant = await queries.getParticipant(tournament.id, pId);
-      const wasEligibleBeforeMatch = participant && participant.is_eligible_to_win === 1;
+  // Atomically claim pod completion and apply all player scores in one transaction
+  const claimed = await queries.withTransaction(async () => {
+    const ok = await queries.claimPodCompletion(pod.id);
+    if (!ok) return false;
 
-      if (report.placement === 1 && wasEligibleBeforeMatch && pod.status !== 'stuck') {
-        champion = participant;
+    if (isFinals) {
+      const finalsScores = scoring.calculateFinalsPodScores(players);
+      for (const report of finalsScores) {
+        const pId = report.userId || report.user_id;
+        const participant = await queries.getParticipant(tournament.id, pId);
+        const wasEligibleBeforeMatch = participant && participant.is_eligible_to_win === 1;
+
+        if (report.placement === 1 && wasEligibleBeforeMatch && pod.status !== 'stuck') {
+          champion = participant;
+        }
+
+        await queries.setPodPlayerPlacement(pod.id, pId, report.placement, 0, 0, report.finalsPoints);
+        await queries.applyFinalsScores(tournament.id, pId, report.finalsPoints, report.placement === 1);
       }
+    } else {
+      const swissScores = scoring.calculateSwissPodScores(players, tournament.points_config);
+      for (const report of swissScores) {
+        const pId = report.userId || report.user_id;
+        await queries.setPodPlayerPlacement(
+          pod.id,
+          pId,
+          report.placement,
+          report.swissPoints,
+          report.carryOverPoints,
+          0
+        );
+        await queries.applySwissScores(
+          tournament.id,
+          pId,
+          report.swissPoints,
+          report.carryOverPoints,
+          report.placement === 1
+        );
+      }
+    }
+    return true;
+  });
 
-      await queries.setPodPlayerPlacement(pod.id, pId, report.placement, 0, 0, report.finalsPoints);
-      await queries.applyFinalsScores(tournament.id, pId, report.finalsPoints, report.placement === 1);
-    }
-  } else {
-    const swissScores = scoring.calculateSwissPodScores(players, tournament.points_config);
-    for (const report of swissScores) {
-      const pId = report.userId || report.user_id;
-      await queries.setPodPlayerPlacement(
-        pod.id,
-        pId,
-        report.placement,
-        report.swissPoints,
-        report.carryOverPoints,
-        0
-      );
-      await queries.applySwissScores(
-        tournament.id,
-        pId,
-        report.swissPoints,
-        report.carryOverPoints,
-        report.placement === 1
-      );
-    }
+  if (!claimed) {
+    return;
   }
 
   const finalPod = await queries.getPodById(pod.id);
@@ -394,6 +399,10 @@ async function overridePodPlacements(guild, podId, ranks) {
   }
 
   if (pod.status === 'completed') {
+    const claimedRollback = await queries.claimPodForRollback(podId);
+    if (!claimedRollback) {
+      throw new Error(`Pod #${pod.pod_number} is already being overridden or restarted.`);
+    }
     await queries.rollbackPodScores(podId, tournament.id, Boolean(round.is_finals));
     await queries.reopenRound(round.id);
     if (tournament.status === 'completed') {
@@ -423,6 +432,10 @@ async function restartPod(guild, podId) {
   const isFinals = Boolean(round.is_finals);
 
   if (pod.status === 'completed') {
+    const claimedRollback = await queries.claimPodForRollback(podId);
+    if (!claimedRollback) {
+      throw new Error(`Pod #${pod.pod_number} is already being overridden or restarted.`);
+    }
     await queries.rollbackPodScores(podId, tournament.id, isFinals);
   } else {
     await queries.voidPodMatch(podId);
@@ -505,15 +518,29 @@ async function handlePlayerDrop(guild, tournament, userId, podId = 0) {
     }
 
     if (inPod && inPod.placement === null) {
-      const lastPlace = config.LOBBY_SIZE || 6;
-      await queries.setPodPlayerPlacement(pod.id, userId, lastPlace, 0, 0, 0);
+      const allParticipants = await queries.getParticipants(pod.tournament_id, false);
+      const droppedIds = new Set(
+        allParticipants
+          .filter(p => p.status === 'dropped' || p.status === 'auto_dropped')
+          .map(p => p.user_id)
+      );
+      droppedIds.add(userId);
+      const droppedInPod = podPlayers.filter(p => droppedIds.has(p.user_id));
+      const dropRank = Math.max(1, (config.LOBBY_SIZE || 6) - droppedInPod.length + 1);
+
+      for (const dp of droppedInPod) {
+        if (dp.user_id === userId || dp.placement !== null) {
+          await queries.setPodPlayerPlacement(pod.id, dp.user_id, dropRank, 0, 0, 0);
+        }
+      }
+
       const updatedPlayers = await queries.getPodPlayers(pod.id);
       const refreshedPod = await queries.getPodById(pod.id);
       const round = await queries.getRoundById(pod.round_id);
 
       if (podRoom) {
         await refreshPodEmbed(podRoom, refreshedPod, updatedPlayers, round, tournament);
-        await podRoom.send({ content: `📉 <@${userId}> was assigned last place (Rank ${lastPlace}) due to dropping.` }).catch(() => null);
+        await podRoom.send({ content: `📉 <@${userId}> was assigned Rank ${dropRank} due to dropping.` }).catch(() => null);
       }
 
       if (refreshedPod.status === 'started' && updatedPlayers.every(p => p.placement !== null) && guild) {

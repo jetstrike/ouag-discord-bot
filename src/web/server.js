@@ -93,21 +93,27 @@ async function getGuildMemberCached(guild, userId) {
   return member;
 }
 
+async function isAuthorizedForGuild(guild, userId) {
+  if (!guild) return null;
+  const activeTourney = await queries.getActiveTournament(guild.id);
+  const tourney = activeTourney || await queries.getRecentTournament(guild.id);
+  if (guild.ownerId === userId) {
+    return { guild, tourney };
+  }
+  const member = await getGuildMemberCached(guild, userId);
+  if (member && isCoordinator(member, tourney)) {
+    return { guild, tourney };
+  }
+  return null;
+}
+
 async function getAuthorizedGuilds(client, userId) {
   const authorized = [];
   if (!client?.guilds?.cache) return authorized;
 
   for (const guild of client.guilds.cache.values()) {
-    const activeTourney = await queries.getActiveTournament(guild.id);
-    const tourney = activeTourney || await queries.getRecentTournament(guild.id);
-    if (guild.ownerId === userId) {
-      authorized.push({ guild, tourney });
-      continue;
-    }
-    const member = await getGuildMemberCached(guild, userId);
-    if (member && isCoordinator(member, tourney)) {
-      authorized.push({ guild, tourney });
-    }
+    const entry = await isAuthorizedForGuild(guild, userId);
+    if (entry) authorized.push(entry);
   }
   return authorized;
 }
@@ -216,9 +222,8 @@ function createWebServer(client) {
         return sendJson(res, 401, { error: 'Authentication required.' });
       }
 
-      const authorizedGuilds = await getAuthorizedGuilds(client, session.userId);
-
       if (req.method === 'GET' && path === '/api/admin/overview') {
+        const authorizedGuilds = await getAuthorizedGuilds(client, session.userId);
         const guildsPayload = [];
         for (const { guild, tourney } of authorizedGuilds) {
           let standings = [];
@@ -284,7 +289,8 @@ function createWebServer(client) {
           }
         }
         const body = await readJsonBody(req);
-        const target = authorizedGuilds.find(g => g.guild.id === body.guildId);
+        const targetGuild = client?.guilds?.cache?.get(body.guildId);
+        const target = await isAuthorizedForGuild(targetGuild, session.userId);
         if (!target) {
           return sendJson(res, 403, { error: 'You do not have coordinator access to this server.' });
         }
@@ -405,6 +411,9 @@ function createWebServer(client) {
 
 function startWebServer(client, port = config.WEB_PORT) {
   if (!port || port <= 0) return null;
+  if (config.CLIENT_ID && config.DISCORD_CLIENT_SECRET && config.OAUTH_REDIRECT_URI && !config.SESSION_SECRET) {
+    console.warn('[WebServer] SESSION_SECRET is unset; admin sessions will reset on server restart.');
+  }
   const server = createWebServer(client);
   server.listen(port, () => {
     console.log(`🌐 Web server listening on http://localhost:${port} (Public API: /api/public/tournaments)`);

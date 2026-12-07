@@ -71,20 +71,21 @@ async function ensureActiveLobby(channelInput, guildId = null) {
  * Player joins the casual queue.
  */
 async function handleJoinQueue(interaction, lobbyId) {
+  await interaction.deferUpdate();
   return await withLobbyLock(lobbyId, async () => {
     const lobby = await queries.getCasualLobbyById(lobbyId);
     if (!lobby || lobby.status === 'started' || lobby.status === 'completed') {
-      return interaction.reply({ content: '⚠️ This lobby is no longer active.', flags: MessageFlags.Ephemeral });
+      return interaction.followUp({ content: '⚠️ This lobby is no longer active.', flags: MessageFlags.Ephemeral });
     }
 
     const players = await queries.getCasualPlayers(lobbyId);
     if (players.length >= config.LOBBY_SIZE) {
-      return interaction.reply({ content: '⚠️ This lobby is already full (6/6 players)!', flags: MessageFlags.Ephemeral });
+      return interaction.followUp({ content: '⚠️ This lobby is already full (6/6 players)!', flags: MessageFlags.Ephemeral });
     }
 
     const alreadyJoined = players.some(p => p.user_id === interaction.user.id);
     if (alreadyJoined) {
-      return interaction.reply({ content: 'ℹ️ You are already in this lobby queue!', flags: MessageFlags.Ephemeral });
+      return interaction.followUp({ content: 'ℹ️ You are already in this lobby queue!', flags: MessageFlags.Ephemeral });
     }
 
     await queries.addCasualPlayer(lobbyId, interaction.user.id, interaction.user.username);
@@ -92,7 +93,7 @@ async function handleJoinQueue(interaction, lobbyId) {
 
     // Update lobby embed
     const payload = embeds.createCasualQueueMessage(lobby, updatedPlayers);
-    await interaction.update(payload);
+    await interaction.editReply(payload);
 
     // If lobby just reached 6 players, send a brief alert
     if (updatedPlayers.length === config.LOBBY_SIZE) {

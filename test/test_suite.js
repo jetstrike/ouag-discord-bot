@@ -1262,6 +1262,79 @@ async function runTests() {
   assert.strictEqual((await queries.getPodById(schedPodId)).status, 'completed', 'Self-reported tie [1,1,3,4,5,6] must auto-finalize without override');
   console.log('  ✅ Scheduled start, 2h/15m reminders, check-in, and Round 1 auto-drop verified.');
 
+  // 17. Double Drop (Both 5th), AVP Tiebreaker & Concurrent Override Guard
+  console.log('\n[Test 17] Testing Double Drop (5th/5th), AVP Tiebreaker & Concurrent Override Guard...');
+  // 17a. Concurrent override guard on completed pod
+  const ovResults = await Promise.allSettled([
+    tournamentManager.overridePodPlacements(e2eGuild, schedPodId, [1, 2, 3, 4, 5, 6]),
+    tournamentManager.overridePodPlacements(e2eGuild, schedPodId, [2, 1, 3, 4, 5, 6])
+  ]);
+  const rejectedOv = ovResults.filter(r => r.status === 'rejected');
+  assert.strictEqual(rejectedOv.length, 1, 'Concurrent override on a completed pod must block the second caller from double-rolling back');
+
+  // 17b. Two players drop in the same pod -> both assigned 5th -> auto-finalizes cleanly
+  const dropCh = e2eGuild._makeChannel({ name: 'drop-tourney', type: ChannelType.GuildText });
+  const dropTourneyId = await queries.createTournament({
+    guildId: e2eGuild.id,
+    name: 'Double Drop Cup',
+    channelMode: 'thread',
+    tournamentChannelId: dropCh.id,
+    createdBy: adminUser.id
+  });
+  for (let i = 1; i <= 6; i++) {
+    await queries.registerParticipant(dropTourneyId, `dd_${i}`, `DropP_${i}`, 1);
+  }
+  const dropR1 = await tournamentManager.startRound(e2eGuild, dropTourneyId);
+  const dropPodId = dropR1.pods[0].podId;
+  const dropTourney = await queries.getTournamentById(dropTourneyId);
+  const dropPodPlayers = await queries.getPodPlayers(dropPodId);
+  const dropPodCh = await e2eGuild.channels.fetch((await queries.getPodById(dropPodId)).channel_id);
+  await tournamentManager.setPodLobbyCode(e2eGuild, dropPodId, 'DRP2');
+  await tournamentManager.handlePodStartMatch(createMockInteraction({
+    guild: e2eGuild, channel: dropPodCh, user: adminUser, isAdmin: true, customId: `pod_start_${dropPodId}`
+  }), dropPodId);
+
+  // Two players drop
+  await tournamentManager.handlePlayerDrop(e2eGuild, dropTourney, dropPodPlayers[4].user_id, dropPodId);
+  await tournamentManager.handlePlayerDrop(e2eGuild, dropTourney, dropPodPlayers[5].user_id, dropPodId);
+  const afterTwoDrops = await queries.getPodPlayers(dropPodId);
+  assert.strictEqual(afterTwoDrops.find(p => p.user_id === dropPodPlayers[4].user_id).placement, 5, 'First dropped player must move to 5th when a second player drops');
+  assert.strictEqual(afterTwoDrops.find(p => p.user_id === dropPodPlayers[5].user_id).placement, 5, 'Second dropped player must also be assigned 5th');
+
+  // Remaining 4 report 1, 2, 3, 4 -> pod auto-finalizes
+  for (let i = 0; i < 4; i++) {
+    await tournamentManager.handlePlayerReportPlacement(createMockInteraction({
+      guild: e2eGuild, channel: dropPodCh,
+      user: { id: dropPodPlayers[i].user_id, username: dropPodPlayers[i].username },
+      customId: `pod_place_${dropPodId}_${i + 1}`
+    }), dropPodId, i + 1);
+  }
+  assert.strictEqual((await queries.getPodById(dropPodId)).status, 'completed', 'Pod with two drops (both 5th) and 1-4 reported must auto-finalize');
+
+  // 17c. AVP tiebreaker in Round 3 cut (points ==, carry_over ==, better AVP survives)
+  const avpTourneyId = await queries.createTournament({
+    guildId: 'avp_guild',
+    name: 'AVP Tiebreaker Cup',
+    channelMode: 'thread',
+    tournamentChannelId: 'avp_ch',
+    createdBy: adminUser.id
+  });
+  await queries.registerParticipant(avpTourneyId, 'avp_good', 'ZebraBetterAVP', 1);
+  await queries.registerParticipant(avpTourneyId, 'avp_bad', 'AlphaWorseAVP', 1);
+  await queries.applySwissScores(avpTourneyId, 'avp_good', 10, 2, false);
+  await queries.applySwissScores(avpTourneyId, 'avp_bad', 10, 2, false);
+  const avpRoundId = await queries.createRound(avpTourneyId, 1, 0);
+  const avpPodId = await queries.createPod(avpRoundId, avpTourneyId, 1, 'avp_good');
+  await queries.addPodPlayer(avpPodId, avpTourneyId, 'avp_good', 'ZebraBetterAVP');
+  await queries.addPodPlayer(avpPodId, avpTourneyId, 'avp_bad', 'AlphaWorseAVP');
+  await queries.setPodPlayerPlacement(avpPodId, 'avp_good', 2, 4, 2, 0);
+  await queries.setPodPlayerPlacement(avpPodId, 'avp_bad', 4, 2, 0, 0);
+  await queries.claimPodCompletion(avpPodId);
+
+  const avpCut = await queries.eliminateBottomThird(avpTourneyId, 1);
+  assert.deepStrictEqual(avpCut, ['avp_bad'], 'AVP tiebreaker must eliminate worse average placement (4 vs 2) regardless of username');
+  console.log('  ✅ Double drop (both 5th), AVP tiebreaker, and concurrent override guard verified.');
+
   console.log('\n======================================================');
   console.log('🎉 ALL TESTS PASSED! FULL CHEKHOV’S GUM FORMAT VERIFIED!');
   console.log('======================================================\n');

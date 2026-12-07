@@ -128,8 +128,7 @@ function generatePods(participants, roundNumber = 1, isFinals = false, matchupHi
     }
   }
 
-  // 2. Sort participants: points DESC, carry_over_points DESC, first_places DESC
-  // Add slight random tiebreak so equal scores have variety
+  // 2. Sort participants: points DESC, carry_over_points DESC, AVP ASC, first_places DESC, Random
   const sorted = [...participants].sort((a, b) => {
     const ptsA = Number(a.points) || 0;
     const ptsB = Number(b.points) || 0;
@@ -138,6 +137,10 @@ function generatePods(participants, roundNumber = 1, isFinals = false, matchupHi
     const coA = Number(a.carry_over_points) || 0;
     const coB = Number(b.carry_over_points) || 0;
     if (coB !== coA) return coB - coA;
+
+    const avpA = a.avg_placement != null ? Number(a.avg_placement) : 999;
+    const avpB = b.avg_placement != null ? Number(b.avg_placement) : 999;
+    if (avpA !== avpB) return avpA - avpB;
 
     const fpA = Number(a.first_places) || 0;
     const fpB = Number(b.first_places) || 0;
@@ -167,27 +170,40 @@ function generatePods(participants, roundNumber = 1, isFinals = false, matchupHi
     return rematches;
   }
 
-  function getScore(currentPods) {
-    let totalRematches = 0;
-    let inversions = 0;
-    for (let pi = 0; pi < currentPods.length; pi++) {
-      totalRematches += countPodRematches(currentPods[pi]);
-      for (let pj = pi + 1; pj < currentPods.length; pj++) {
-        for (const pA of currentPods[pi]) {
-          for (const pB of currentPods[pj]) {
-            const pDiff = (Number(pB.points) || 0) - (Number(pA.points) || 0);
-            if (pDiff > 0) {
-              inversions += pDiff;
-            }
+  function countPodInversions(podIdx) {
+    let inv = 0;
+    const pod = pods[podIdx];
+    for (let k = 0; k < pods.length; k++) {
+      if (k === podIdx) continue;
+      for (const pA of pod) {
+        for (const pB of pods[k]) {
+          if (k > podIdx) {
+            const diff = (Number(pB.points) || 0) - (Number(pA.points) || 0);
+            if (diff > 0) inv += diff;
+          } else {
+            const diff = (Number(pA.points) || 0) - (Number(pB.points) || 0);
+            if (diff > 0) inv += diff;
           }
         }
       }
     }
-    // Prioritize preserving Swiss score tiers first and foremost, then minimizing rematches
-    return totalRematches * 100 + inversions * 2000;
+    return inv;
   }
 
-  let currentScore = getScore(pods);
+  // Score contribution of pods i and j (j = i + 1), subtracting the shared i-vs-j term once
+  function pairLocalScore(i, j) {
+    let invIJ = 0;
+    for (const pA of pods[i]) {
+      for (const pB of pods[j]) {
+        const diff = (Number(pB.points) || 0) - (Number(pA.points) || 0);
+        if (diff > 0) invIJ += diff;
+      }
+    }
+    const rematches = countPodRematches(pods[i]) + countPodRematches(pods[j]);
+    const inversions = countPodInversions(i) + countPodInversions(j) - invIJ;
+    return rematches * 100 + inversions * 2000;
+  }
+
   let improved = true;
   let iterations = 0;
   const MAX_ITERATIONS = 100;
@@ -196,30 +212,26 @@ function generatePods(participants, roundNumber = 1, isFinals = false, matchupHi
     improved = false;
     iterations++;
 
-    for (let i = 0; i < pods.length; i++) {
-      for (let j = i + 1; j < pods.length; j++) {
-        for (let aIdx = 0; aIdx < pods[i].length; aIdx++) {
-          for (let bIdx = 0; bIdx < pods[j].length; bIdx++) {
-            const pA = pods[i][aIdx];
-            const pB = pods[j][bIdx];
+    for (let i = 0; i < pods.length - 1; i++) {
+      const j = i + 1;
+      for (let aIdx = 0; aIdx < pods[i].length; aIdx++) {
+        for (let bIdx = 0; bIdx < pods[j].length; bIdx++) {
+          const pA = pods[i][aIdx];
+          const pB = pods[j][bIdx];
 
-            // Strict Swiss tiering: only swap if same points (pure tie) or adjacent pods with max 1pt diff
-            const pointDiff = Math.abs((Number(pA.points) || 0) - (Number(pB.points) || 0));
-            if (pointDiff > 1 || Math.abs(i - j) > 1) continue;
+          // Strict Swiss tiering: only swap if max 1pt diff between adjacent pods
+          if (Math.abs((Number(pA.points) || 0) - (Number(pB.points) || 0)) > 1) continue;
 
-            // Try swap
-            pods[i][aIdx] = pB;
-            pods[j][bIdx] = pA;
+          const beforeScore = pairLocalScore(i, j);
+          pods[i][aIdx] = pB;
+          pods[j][bIdx] = pA;
+          const afterScore = pairLocalScore(i, j);
 
-            const newScore = getScore(pods);
-            if (newScore < currentScore) {
-              currentScore = newScore;
-              improved = true;
-            } else {
-              // Revert
-              pods[i][aIdx] = pA;
-              pods[j][bIdx] = pB;
-            }
+          if (afterScore < beforeScore) {
+            improved = true;
+          } else {
+            pods[i][aIdx] = pA;
+            pods[j][bIdx] = pB;
           }
         }
       }

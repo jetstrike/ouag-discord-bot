@@ -146,19 +146,25 @@ async function unregisterParticipant(tournamentId, userId) {
   return res.changes > 0;
 }
 
+function swissAvpSubquery(tournamentId) {
+  return `(
+    SELECT pp.user_id, AVG(pp.placement) AS avg_placement
+    FROM tournament_pod_players pp
+    JOIN tournament_pods p ON pp.pod_id = p.id
+    JOIN tournament_rounds r ON p.round_id = r.id
+    WHERE p.tournament_id = ${Number(tournamentId)} AND p.status = 'completed' AND pp.placement IS NOT NULL AND r.is_finals = 0
+    GROUP BY pp.user_id
+  )`;
+}
+
 async function getParticipants(tournamentId, onlyActive = true) {
-  if (onlyActive) {
-    return await db.all(
-      `SELECT * FROM tournament_participants 
-       WHERE tournament_id = ? AND status IN ('registered', 'finalist') 
-       ORDER BY points DESC, carry_over_points DESC, first_places DESC, username ASC`,
-      [tournamentId]
-    );
-  }
+  const statusWhere = onlyActive ? `AND tp.status IN ('registered', 'finalist')` : '';
   return await db.all(
-    `SELECT * FROM tournament_participants 
-     WHERE tournament_id = ? 
-     ORDER BY points DESC, carry_over_points DESC, first_places DESC, username ASC`,
+    `SELECT tp.*, COALESCE(avp.avg_placement, 999) AS avg_placement
+     FROM tournament_participants tp
+     LEFT JOIN ${swissAvpSubquery(tournamentId)} avp ON avp.user_id = tp.user_id
+     WHERE tp.tournament_id = ? ${statusWhere}
+     ORDER BY tp.points DESC, tp.carry_over_points DESC, COALESCE(avp.avg_placement, 999) ASC, tp.first_places DESC, tp.username ASC`,
     [tournamentId]
   );
 }
@@ -171,21 +177,41 @@ async function getParticipant(tournamentId, userId) {
 }
 
 async function eliminateBottomThird(tournamentId, cutCount) {
-  const bottomPlayers = await db.all(
-    `SELECT user_id FROM tournament_participants 
-     WHERE tournament_id = ? AND status = 'registered' 
-     ORDER BY points ASC, carry_over_points ASC, username DESC 
-     LIMIT ?`,
-    [tournamentId, cutCount]
+  if (cutCount <= 0) return [];
+  const activePlayers = await db.all(
+    `SELECT tp.user_id, tp.points, tp.carry_over_points, tp.first_places, COALESCE(avp.avg_placement, 999) AS avg_placement
+     FROM tournament_participants tp
+     LEFT JOIN ${swissAvpSubquery(tournamentId)} avp ON avp.user_id = tp.user_id
+     WHERE tp.tournament_id = ? AND tp.status = 'registered'`,
+    [tournamentId]
   );
 
-  const eliminatedIds = bottomPlayers.map(p => p.user_id);
-  for (const id of eliminatedIds) {
-    await db.run(
-      `UPDATE tournament_participants SET status = 'eliminated_cut' WHERE tournament_id = ? AND user_id = ?`,
-      [tournamentId, id]
-    );
-  }
+  // Tiebreakers (worst-first for elimination): points > carry_over_points > AVP (lower is better) > first_places > Random
+  activePlayers.sort((a, b) => {
+    const ptsDiff = (Number(a.points) || 0) - (Number(b.points) || 0);
+    if (ptsDiff !== 0) return ptsDiff;
+
+    const coDiff = (Number(a.carry_over_points) || 0) - (Number(b.carry_over_points) || 0);
+    if (coDiff !== 0) return coDiff;
+
+    const avpDiff = (Number(b.avg_placement) ?? 999) - (Number(a.avg_placement) ?? 999);
+    if (avpDiff !== 0) return avpDiff;
+
+    const fpDiff = (Number(a.first_places) || 0) - (Number(b.first_places) || 0);
+    if (fpDiff !== 0) return fpDiff;
+
+    return Math.random() - 0.5;
+  });
+
+  const eliminatedIds = activePlayers.slice(0, cutCount).map(p => p.user_id);
+  await db.withTransaction(async () => {
+    for (const id of eliminatedIds) {
+      await db.run(
+        `UPDATE tournament_participants SET status = 'eliminated_cut' WHERE tournament_id = ? AND user_id = ?`,
+        [tournamentId, id]
+      );
+    }
+  });
   return eliminatedIds;
 }
 
@@ -204,12 +230,7 @@ async function initFinalsParticipants(tournamentId, finalistIds) {
 }
 
 async function getFinalists(tournamentId) {
-  return await db.all(
-    `SELECT * FROM tournament_participants 
-     WHERE tournament_id = ? AND status = 'finalist' 
-     ORDER BY finals_points DESC, carry_over_points DESC, first_places DESC`,
-    [tournamentId]
-  );
+  return await getStandings(tournamentId, 'finals');
 }
 
 async function createRound(tournamentId, roundNumber, isFinals = 0) {
@@ -398,42 +419,52 @@ async function claimPodCompletion(podId) {
   return res.changes > 0;
 }
 
+async function claimPodForRollback(podId) {
+  const res = await db.run(
+    `UPDATE tournament_pods SET status = 'started', completed_at = NULL WHERE id = ? AND status = 'completed'`,
+    [podId]
+  );
+  return res.changes > 0;
+}
+
 async function voidPodMatch(podId) {
   await db.run(`UPDATE tournament_pods SET status = 'waiting_code', lobby_code = NULL, completed_at = NULL WHERE id = ?`, [podId]);
   await db.run(`UPDATE tournament_pod_players SET placement = NULL, points_awarded = 0, carry_over_awarded = 0, finals_points_awarded = 0 WHERE pod_id = ?`, [podId]);
 }
 
 async function rollbackPodScores(podId, tournamentId, isFinals) {
-  const players = await getPodPlayers(podId);
-  for (const pp of players) {
-    if (pp.placement === null) continue;
-    const participant = await getParticipant(tournamentId, pp.user_id);
-    if (!participant) continue;
+  return await db.withTransaction(async () => {
+    const players = await getPodPlayers(podId);
+    for (const pp of players) {
+      if (pp.placement === null) continue;
+      const participant = await getParticipant(tournamentId, pp.user_id);
+      if (!participant) continue;
 
-    const newMatches = Math.max(0, (participant.matches_played || 0) - 1);
-    const newFirsts = Math.max(0, (participant.first_places || 0) - (pp.placement === 1 ? 1 : 0));
+      const newMatches = Math.max(0, (participant.matches_played || 0) - 1);
+      const newFirsts = Math.max(0, (participant.first_places || 0) - (pp.placement === 1 ? 1 : 0));
 
-    if (isFinals) {
-      const newFinalsPts = Math.max(0, Math.round(((participant.finals_points || 0) - (pp.finals_points_awarded || 0)) * 100) / 100);
-      const isEligible = newFinalsPts >= config.TOURNAMENT_RULES.FINALS_WIN_THRESHOLD ? 1 : 0;
-      await db.run(
-        `UPDATE tournament_participants
-         SET finals_points = ?, is_eligible_to_win = ?, matches_played = ?, first_places = ?
-         WHERE tournament_id = ? AND user_id = ?`,
-        [newFinalsPts, isEligible, newMatches, newFirsts, tournamentId, pp.user_id]
-      );
-    } else {
-      const newSwissPts = Math.max(0, Math.round(((participant.points || 0) - (pp.points_awarded || 0)) * 100) / 100);
-      const newCarryPts = Math.max(0, Math.round(((participant.carry_over_points || 0) - (pp.carry_over_awarded || 0)) * 100) / 100);
-      await db.run(
-        `UPDATE tournament_participants
-         SET points = ?, carry_over_points = ?, matches_played = ?, first_places = ?
-         WHERE tournament_id = ? AND user_id = ?`,
-        [newSwissPts, newCarryPts, newMatches, newFirsts, tournamentId, pp.user_id]
-      );
+      if (isFinals) {
+        const newFinalsPts = Math.max(0, Math.round(((participant.finals_points || 0) - (pp.finals_points_awarded || 0)) * 100) / 100);
+        const isEligible = newFinalsPts >= config.TOURNAMENT_RULES.FINALS_WIN_THRESHOLD ? 1 : 0;
+        await db.run(
+          `UPDATE tournament_participants
+           SET finals_points = ?, is_eligible_to_win = ?, matches_played = ?, first_places = ?
+           WHERE tournament_id = ? AND user_id = ?`,
+          [newFinalsPts, isEligible, newMatches, newFirsts, tournamentId, pp.user_id]
+        );
+      } else {
+        const newSwissPts = Math.max(0, Math.round(((participant.points || 0) - (pp.points_awarded || 0)) * 100) / 100);
+        const newCarryPts = Math.max(0, Math.round(((participant.carry_over_points || 0) - (pp.carry_over_awarded || 0)) * 100) / 100);
+        await db.run(
+          `UPDATE tournament_participants
+           SET points = ?, carry_over_points = ?, matches_played = ?, first_places = ?
+           WHERE tournament_id = ? AND user_id = ?`,
+          [newSwissPts, newCarryPts, newMatches, newFirsts, tournamentId, pp.user_id]
+        );
+      }
     }
-  }
-  await voidPodMatch(podId);
+    await voidPodMatch(podId);
+  });
 }
 
 async function recordMatchup(tournamentId, p1, p2, roundNumber) {
@@ -482,19 +513,30 @@ async function applyFinalsScores(tournamentId, userId, finalsPts, isFirstPlace) 
 async function getStandings(tournamentId, stage = 'swiss') {
   if (stage === 'finals') {
     return await db.all(
-      `SELECT user_id, username, points, carry_over_points, finals_points, is_eligible_to_win, matches_played, first_places, status
-       FROM tournament_participants
-       WHERE tournament_id = ? AND status = 'finalist'
-       ORDER BY finals_points DESC, carry_over_points DESC, first_places DESC, username ASC`,
-      [tournamentId]
+      `SELECT tp.user_id, tp.username, tp.points, tp.carry_over_points, tp.finals_points, tp.is_eligible_to_win, tp.matches_played, tp.first_places, tp.status,
+              avp.avg_placement
+       FROM tournament_participants tp
+       LEFT JOIN (
+         SELECT pp.user_id, AVG(pp.placement) AS avg_placement
+         FROM tournament_pod_players pp
+         JOIN tournament_pods p ON pp.pod_id = p.id
+         JOIN tournament_rounds r ON p.round_id = r.id
+         WHERE p.tournament_id = ? AND p.status = 'completed' AND pp.placement IS NOT NULL AND r.is_finals = 1
+         GROUP BY pp.user_id
+       ) avp ON avp.user_id = tp.user_id
+       WHERE tp.tournament_id = ? AND tp.status = 'finalist'
+       ORDER BY tp.finals_points DESC, tp.carry_over_points DESC, COALESCE(avp.avg_placement, 999) ASC, tp.first_places DESC, tp.username ASC`,
+      [tournamentId, tournamentId]
     );
   }
 
   return await db.all(
-    `SELECT user_id, username, points, carry_over_points, finals_points, is_eligible_to_win, matches_played, first_places, checked_in, status
-     FROM tournament_participants
-     WHERE tournament_id = ?
-     ORDER BY points DESC, carry_over_points DESC, first_places DESC, username ASC`,
+    `SELECT tp.user_id, tp.username, tp.points, tp.carry_over_points, tp.finals_points, tp.is_eligible_to_win, tp.matches_played, tp.first_places, tp.checked_in, tp.status,
+            avp.avg_placement
+     FROM tournament_participants tp
+     LEFT JOIN ${swissAvpSubquery(tournamentId)} avp ON avp.user_id = tp.user_id
+     WHERE tp.tournament_id = ?
+     ORDER BY tp.points DESC, tp.carry_over_points DESC, COALESCE(avp.avg_placement, 999) ASC, tp.first_places DESC, tp.username ASC`,
     [tournamentId]
   );
 }
@@ -582,8 +624,10 @@ module.exports = {
   markPodStuck,
   setPodPlayerPlacement,
   claimPodCompletion,
+  claimPodForRollback,
   voidPodMatch,
   rollbackPodScores,
+  withTransaction: db.withTransaction,
   recordMatchup,
   getMatchupHistory,
   applySwissScores,

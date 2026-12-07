@@ -1,9 +1,12 @@
 const fs = require('fs');
 const path = require('path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const config = require('../config');
 
 let sqliteDb = null;
 let mysqlPool = null;
+const txStorage = new AsyncLocalStorage();
+let sqliteTxChain = Promise.resolve();
 
 async function initDb() {
   if (config.USE_TIDB) {
@@ -335,7 +338,8 @@ async function createTablesTiDB() {
 
 async function all(sql, params = []) {
   if (config.USE_TIDB && mysqlPool) {
-    const [rows] = await mysqlPool.query(sql, params);
+    const conn = txStorage.getStore() || mysqlPool;
+    const [rows] = await conn.query(sql, params);
     return rows;
   } else {
     return sqliteDb.prepare(sql).all(params);
@@ -344,7 +348,8 @@ async function all(sql, params = []) {
 
 async function get(sql, params = []) {
   if (config.USE_TIDB && mysqlPool) {
-    const [rows] = await mysqlPool.query(sql, params);
+    const conn = txStorage.getStore() || mysqlPool;
+    const [rows] = await conn.query(sql, params);
     return rows[0] || null;
   } else {
     return sqliteDb.prepare(sql).get(params) || null;
@@ -353,12 +358,49 @@ async function get(sql, params = []) {
 
 async function run(sql, params = []) {
   if (config.USE_TIDB && mysqlPool) {
-    const [result] = await mysqlPool.query(sql, params);
+    const conn = txStorage.getStore() || mysqlPool;
+    const [result] = await conn.query(sql, params);
     return { insertId: result.insertId, changes: result.affectedRows };
   } else {
     const info = sqliteDb.prepare(sql).run(params);
     return { insertId: Number(info.lastInsertRowid), changes: info.changes };
   }
+}
+
+async function withTransaction(fn) {
+  if (config.USE_TIDB && mysqlPool) {
+    if (txStorage.getStore()) {
+      return await fn();
+    }
+    const conn = await mysqlPool.getConnection();
+    await conn.beginTransaction();
+    try {
+      const result = await txStorage.run(conn, fn);
+      await conn.commit();
+      return result;
+    } catch (err) {
+      await conn.rollback().catch(() => null);
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  // Serialize async SQLite transactions on the single connection
+  const runTx = async () => {
+    sqliteDb.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await fn();
+      sqliteDb.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try { sqliteDb.exec('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  };
+  const next = sqliteTxChain.then(runTx, runTx);
+  sqliteTxChain = next.catch(() => {});
+  return await next;
 }
 
 async function closeDb() {
@@ -382,6 +424,7 @@ async function closeDb() {
 module.exports = {
   initDb,
   closeDb,
+  withTransaction,
   all,
   get,
   run
